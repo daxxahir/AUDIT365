@@ -16,6 +16,8 @@ import {
 
 interface EventItem {
   id: string;
+  client_id: string;
+  system_id: string;
   event_type: string;
   event_category: string;
   event_source: string;
@@ -46,6 +48,7 @@ export default function EventsPage() {
   const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<EventQuickFilter>("all");
+  const [clientFilter, setClientFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -60,6 +63,7 @@ export default function EventsPage() {
   const filteredEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
     return events.filter((ev) => {
+      if (clientFilter !== "all" && ev.client_id !== clientFilter) return false;
       if (!matchesEventQuickFilter(ev, quickFilter)) return false;
       if (categoryFilter !== "all" && ev.event_category !== categoryFilter) return false;
       if (q) {
@@ -68,7 +72,7 @@ export default function EventsPage() {
       }
       return true;
     });
-  }, [events, quickFilter, categoryFilter, search]);
+  }, [events, clientFilter, quickFilter, categoryFilter, search]);
 
   const { sort, toggleSort, sortedItems } = useTableSort(filteredEvents, getEventSortValue, {
     defaultSort: { key: "when", direction: "desc" },
@@ -90,6 +94,15 @@ export default function EventsPage() {
   }
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const cid = params.get("client_id");
+      const cat = params.get("category");
+      const fld = params.get("field");
+      if (cid) setClientFilter(cid);
+      if (cat) setCategoryFilter(cat);
+      if (fld) setSearch(fld);
+    }
     void loadAll();
   }, []);
 
@@ -204,6 +217,18 @@ export default function EventsPage() {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {clientFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => {
+                setClientFilter("all");
+                setPage(0);
+              }}
+              className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs text-indigo-400 hover:bg-indigo-500/20"
+            >
+              Client filtered · Clear
+            </button>
+          )}
           <select
             value={categoryFilter}
             onChange={(e) => {
