@@ -60,11 +60,11 @@ interface AuditEventItem {
 type PlatformCategory = "ERPNext" | "Website" | "Database" | "Security" | "Other";
 
 const PLATFORM_CATEGORY_COLORS: Record<PlatformCategory, string> = {
-  ERPNext: "#6366f1",
-  Website: "#06b6d4",
-  Database: "#10b981",
-  Security: "#f59e0b",
-  Other: "#64748b",
+  ERPNext: "#145785",
+  Website: "#117a8b",
+  Database: "#0f2c42",
+  Security: "#d97706",
+  Other: "#456171",
 };
 
 function classifyPlatformCategory(ev: AuditEventItem, system?: SystemItem): PlatformCategory {

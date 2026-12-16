@@ -4,4 +4,16 @@
 
 :root {
   color-scheme: light dark;
+  --bg: #f7fafc;
+  --surface-page: #ffffff;
+  --surface-soft: #f6f9fc;
+  --surface-subtle: #eef4f9;
+  --surface-tint: #e6f2fa;
+  --ink-primary: #0f2c42;
+  --ink-muted: #456171;
+  --border-subtle: #dce7f0;
+  --border-strong: #b6cce0;
+  --accent-primary: #145785;
+  --accent-hover: #0e3f62;
+  --accent-teal: #117a8b;
 }

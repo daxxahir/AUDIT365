@@ -11,14 +11,14 @@ export interface ChartDatum {
 }
 
 const DEFAULT_PALETTE = [
-  "#6366f1", // indigo-500
-  "#06b6d4", // cyan-500
-  "#10b981", // emerald-500
-  "#f59e0b", // amber-500
-  "#ec4899", // pink-500
-  "#8b5cf6", // violet-500
-  "#3b82f6", // blue-500
-  "#64748b", // slate-500
+  "#145785", // Cypraon primary ocean blue
+  "#117a8b", // Cypraon teal
+  "#0f2c42", // Cypraon deep navy
+  "#2d8ac4", // Cypraon sky blue
+  "#456171", // Cypraon muted slate
+  "#0e3f62", // Cypraon hover blue
+  "#2e4b61", // Cypraon mid navy
+  "#6e8ba0", // Cypraon soft slate
 ];
 
 interface HorizontalBarChartProps {
