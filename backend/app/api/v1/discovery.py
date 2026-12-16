@@ -1,0 +1,518 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import uuid
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+from cryptography.fernet import Fernet
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config.settings import get_settings
+from app.connectors.frappe import FrappeConnector, validate_outbound_url  # noqa: F401 - ensures registration
+from app.database.session import get_db
+from app.engines.event_engine import ingest_events
+from app.models.discovery import DiscoveredObject, DiscoveryJob
+from app.models.identity import InternalUser
+from app.models.organization import Connector, ConnectorCredential
+from app.permissions.dependencies import require_permission
+from app.permissions.isolation import assert_system_access
+from app.schemas.events import EventIngestItem
+
+router = APIRouter(prefix="/api/v1", tags=["discovery-frappe"])
+
+
+class FrappeDiscoveryInput(BaseModel):
+    connector_id: uuid.UUID | None = None
+    completeness: str = Field(default="complete", pattern="^(complete|partial|failed)$")
+    apps: dict[str, Any] = Field(default_factory=dict)
+    doctypes: list[dict[str, Any]] = Field(default_factory=list)
+    fields: list[dict[str, Any]] = Field(default_factory=list)
+    custom_fields: list[dict[str, Any]] = Field(default_factory=list)
+    property_setters: list[dict[str, Any]] = Field(default_factory=list)
+    workflows: list[dict[str, Any]] = Field(default_factory=list)
+    roles: list[dict[str, Any]] = Field(default_factory=list)
+    scripts: list[dict[str, Any]] = Field(default_factory=list)
+    reports: list[dict[str, Any]] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=lambda: [
+        "Document/REST discovery does not capture direct SQL operations or unlogged server code deployments."
+    ])
+
+
+@router.post("/discovery/frappe/{system_id}", status_code=status.HTTP_201_CREATED)
+def record_frappe_discovery(
+    system_id: uuid.UUID,
+    payload: FrappeDiscoveryInput,
+    user: InternalUser = Depends(require_permission("systems.connect")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    system = assert_system_access(db, user, system_id)
+    now = datetime.now(timezone.utc)
+    job = DiscoveryJob(
+        system_id=system.id,
+        connector_id=payload.connector_id,
+        status="completed" if payload.completeness == "complete" else "partial",
+        completeness=payload.completeness,
+        limitations=payload.limitations,
+        started_at=now,
+        completed_at=now,
+    )
+    db.add(job)
+    db.flush()
+
+    count = 0
+    for app_name, meta in payload.apps.items():
+        db.add(
+            DiscoveredObject(
+                job_id=job.id,
+                system_id=system.id,
+                object_type="app",
+                object_key=f"app:{app_name}",
+                name=app_name,
+                properties=meta if isinstance(meta, dict) else {"version": str(meta)},
+            )
+        )
+        count += 1
+
+    category_map = [
+        ("doctype", payload.doctypes, "name", None),
+        ("field", payload.fields, "fieldname", "dt"),
+        ("custom_field", payload.custom_fields, "name", "dt"),
+        ("property_setter", payload.property_setters, "name", "doc_type"),
+        ("workflow", payload.workflows, "name", "document_type"),
+        ("role", payload.roles, "name", None),
+        ("script", payload.scripts, "name", None),
+        ("report", payload.reports, "name", "ref_doctype"),
+    ]
+    for obj_type, items, name_key, parent_field in category_map:
+        for item in items:
+            obj_name = str(item.get(name_key) or item.get("name") or item.get("fieldname") or "unknown")
+            parent_val = str(item[parent_field]) if parent_field and item.get(parent_field) else None
+            key = f"{obj_type}:{parent_val}:{obj_name}" if parent_val else f"{obj_type}:{obj_name}"
+            db.add(
+                DiscoveredObject(
+                    job_id=job.id,
+                    system_id=system.id,
+                    object_type=obj_type,
+                    object_key=key,
+                    name=obj_name,
+                    parent_key=parent_val,
+                    properties=item,
+                    source_modified_at=str(item["modified"]) if item.get("modified") else None,
+                )
+            )
+            count += 1
+
+    job.object_count = count
+    db.commit()
+
+    # Emit System Discovery event into Stage 4 Universal Event Engine
+    ingest_events(
+        db,
+        system=system,
+        connector_id=payload.connector_id,
+        items=[
+            EventIngestItem(
+                event_type="frappe.discovery.completed",
+                event_category="System Discovery",
+                event_source="frappe_connector",
+                source_event_id=f"discovery-{job.id}",
+                metadata={"job_id": str(job.id), "object_count": count, "completeness": payload.completeness},
+            )
+        ],
+    )
+
+    return {
+        "job_id": str(job.id),
+        "system_id": str(system.id),
+        "completeness": job.completeness,
+        "object_count": count,
+        "limitations": job.limitations,
+    }
+
+
+@router.get("/discovery/systems/{system_id}/jobs")
+def list_discovery_jobs(
+    system_id: uuid.UUID,
+    user: InternalUser = Depends(require_permission("systems.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    assert_system_access(db, user, system_id)
+    jobs = db.scalars(select(DiscoveryJob).where(DiscoveryJob.system_id == system_id).order_by(DiscoveryJob.started_at.desc())).all()
+    return [
+        {
+            "id": str(j.id),
+            "status": j.status,
+            "completeness": j.completeness,
+            "object_count": j.object_count,
+            "limitations": j.limitations,
+            "started_at": j.started_at.isoformat(),
+        }
+        for j in jobs
+    ]
+
+
+@router.get("/discovery/systems/{system_id}/objects")
+def list_discovered_objects(
+    system_id: uuid.UUID,
+    object_type: str | None = None,
+    limit: int = Query(default=200, ge=1, le=1000),
+    user: InternalUser = Depends(require_permission("systems.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    assert_system_access(db, user, system_id)
+    stmt = select(DiscoveredObject).where(DiscoveredObject.system_id == system_id)
+    if object_type:
+        stmt = stmt.where(DiscoveredObject.object_type == object_type)
+    rows = db.scalars(stmt.order_by(DiscoveredObject.discovered_at.desc()).limit(limit)).all()
+    return [
+        {
+            "id": str(r.id),
+            "object_type": r.object_type,
+            "object_key": r.object_key,
+            "name": r.name,
+            "parent_key": r.parent_key,
+            "properties": r.properties,
+        }
+        for r in rows
+    ]
+
+
+class _HTMLInventoryParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.forms: list[dict[str, Any]] = []
+        self.fields: list[dict[str, Any]] = []
+        self.files: list[dict[str, Any]] = []
+        self._current_form: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        t = tag.lower()
+        if t == "form":
+            form_name = attr_map.get("name") or attr_map.get("id") or attr_map.get("action") or f"form_{len(self.forms) + 1}"
+            self._current_form = form_name
+            self.forms.append({"name": form_name, "action": attr_map.get("action", ""), "method": (attr_map.get("method") or "GET").upper()})
+        elif t in ("input", "select", "textarea"):
+            fname = attr_map.get("name") or attr_map.get("id") or f"{t}_{len(self.fields) + 1}"
+            self.fields.append({
+                "name": fname,
+                "form_name": self._current_form or "page_root",
+                "field_type": attr_map.get("type", t),
+                "required": "required" in attr_map,
+            })
+        elif t in ("script", "img") and attr_map.get("src"):
+            self.files.append({"name": attr_map["src"], "file_type": t, "url": attr_map["src"]})
+        elif t == "link" and attr_map.get("href"):
+            self.files.append({"name": attr_map["href"], "file_type": attr_map.get("rel") or "stylesheet", "url": attr_map["href"]})
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "form":
+            self._current_form = None
+
+
+def _decrypt_secret(encrypted: str) -> str:
+    raw_key = get_settings().jwt_secret_key.encode("utf-8")
+    derived = base64.urlsafe_b64encode(hashlib.sha256(raw_key).digest())
+    return Fernet(derived).decrypt(encrypted.encode("utf-8")).decode("utf-8").strip()
+
+
+def _fetch_all_frappe_pages(
+    client: httpx.Client,
+    endpoint: str,
+    fields_json: str,
+    page_size: int = 500,
+    max_items: int = 20000,
+) -> tuple[list[dict[str, Any]], str | None]:
+    rows: list[dict[str, Any]] = []
+    start = 0
+    while len(rows) < max_items:
+        resp = client.get(
+            endpoint,
+            params={"fields": fields_json, "limit_start": start, "limit_page_length": page_size},
+        )
+        if resp.status_code != 200:
+            return rows, f"{endpoint} returned HTTP {resp.status_code}"
+        batch = resp.json().get("data", [])
+        if not batch:
+            break
+        rows.extend(batch)
+        if len(batch) < page_size:
+            break
+        start += page_size
+    return rows, None
+
+
+async def _fetch_doctype_fields_async(
+    base_url: str,
+    headers: dict[str, str],
+    doctype_names: list[str],
+) -> list[dict[str, Any]]:
+    sem = asyncio.Semaphore(20)
+    results: list[dict[str, Any]] = []
+
+    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=20.0, follow_redirects=True) as aclient:
+        async def _one(dt_name: str) -> None:
+            async with sem:
+                try:
+                    r = await aclient.get(f"/api/resource/DocType/{quote(dt_name, safe='')}")
+                    if r.status_code != 200:
+                        return
+                    doc = r.json().get("data", {})
+                    for fld in doc.get("fields", []):
+                        results.append({
+                            "name": fld.get("fieldname") or fld.get("name"),
+                            "label": fld.get("label"),
+                            "form_name": dt_name,
+                            "field_type": fld.get("fieldtype"),
+                            "is_custom": False,
+                            "added_by": fld.get("owner") or doc.get("owner"),
+                            "changed_by": fld.get("modified_by") or doc.get("modified_by"),
+                            "modified": fld.get("modified") or doc.get("modified"),
+                        })
+                except Exception:
+                    return
+
+        await asyncio.gather(*(_one(name) for name in doctype_names))
+    return results
+
+
+@router.post("/systems/{system_id}/discover-inventory")
+def discover_system_inventory(
+    system_id: uuid.UUID,
+    user: InternalUser = Depends(require_permission("systems.connect")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    system = assert_system_access(db, user, system_id)
+    connector = db.scalar(
+        select(Connector).where(Connector.system_id == system.id).order_by(Connector.created_at.desc()).limit(1)
+    )
+    if not connector:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No connector configured for this system")
+
+    base_url = (connector.config or {}).get("base_url")
+    if not base_url:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
+
+    try:
+        clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    cred = db.scalar(
+        select(ConnectorCredential)
+        .where(ConnectorCredential.connector_id == connector.id, ConnectorCredential.revoked_at.is_(None))
+        .order_by(ConnectorCredential.created_at.desc())
+        .limit(1)
+    )
+    headers = {"Accept": "application/json"}
+    if cred:
+        secret = _decrypt_secret(cred.encrypted_secret)
+        headers["Authorization"] = f"token {secret}" if ":" in secret else f"Bearer {secret}"
+
+    forms: list[dict[str, Any]] = []
+    fields: list[dict[str, Any]] = []
+    files: list[dict[str, Any]] = []
+    limitations: list[str] = []
+    warnings: list[str] = []
+
+    try:
+        with httpx.Client(base_url=clean_url, headers=headers, timeout=20.0, follow_redirects=True) as client:
+            if connector.connector_type == "frappe":
+                dt_rows, dt_warn = _fetch_all_frappe_pages(
+                    client,
+                    "/api/resource/DocType",
+                    '["name","module","owner","modified_by","modified","creation"]',
+                )
+                if dt_warn:
+                    warnings.append(dt_warn)
+                for d in dt_rows:
+                    forms.append({
+                        "name": d.get("name"),
+                        "module": d.get("module"),
+                        "added_by": d.get("owner"),
+                        "changed_by": d.get("modified_by"),
+                        "modified": d.get("modified"),
+                    })
+
+                cf_rows, cf_warn = _fetch_all_frappe_pages(
+                    client,
+                    "/api/resource/Custom Field",
+                    '["name","dt","fieldname","label","fieldtype","owner","modified_by","modified"]',
+                )
+                if cf_warn:
+                    warnings.append(cf_warn)
+                for cf in cf_rows:
+                    fields.append({
+                        "name": cf.get("fieldname") or cf.get("name"),
+                        "label": cf.get("label"),
+                        "form_name": cf.get("dt"),
+                        "field_type": cf.get("fieldtype"),
+                        "is_custom": True,
+                        "added_by": cf.get("owner"),
+                        "changed_by": cf.get("modified_by"),
+                        "modified": cf.get("modified"),
+                    })
+
+                df_rows, _ = _fetch_all_frappe_pages(
+                    client,
+                    "/api/resource/DocField",
+                    '["name","parent","fieldname","label","fieldtype","owner","modified_by","modified"]',
+                )
+                if df_rows:
+                    for df in df_rows:
+                        fields.append({
+                            "name": df.get("fieldname") or df.get("name"),
+                            "label": df.get("label"),
+                            "form_name": df.get("parent"),
+                            "field_type": df.get("fieldtype"),
+                            "is_custom": False,
+                            "added_by": df.get("owner"),
+                            "changed_by": df.get("modified_by"),
+                            "modified": df.get("modified"),
+                        })
+                elif forms:
+                    # DocField child table is often restricted; fetch fields directly from each DocType
+                    dt_names = [str(f["name"]) for f in forms if f.get("name")]
+                    fields.extend(asyncio.run(_fetch_doctype_fields_async(clean_url, headers, dt_names)))
+
+                file_rows, file_warn = _fetch_all_frappe_pages(
+                    client,
+                    "/api/resource/File",
+                    '["name","file_name","file_url","file_size","attached_to_doctype","attached_to_name","owner","modified_by","modified"]',
+                )
+                if file_warn:
+                    warnings.append(file_warn)
+                for f in file_rows:
+                    files.append({
+                        "name": f.get("file_name") or f.get("name"),
+                        "url": f.get("file_url"),
+                        "size": f.get("file_size"),
+                        "attached_to": f"{f.get('attached_to_doctype') or ''} {f.get('attached_to_name') or ''}".strip() or "-",
+                        "added_by": f.get("owner"),
+                        "changed_by": f.get("modified_by"),
+                        "modified": f.get("modified"),
+                    })
+
+                limitations.append("Frappe REST discovery paginated across all accessible DocTypes, Fields, Custom Fields, and File records.")
+            else:
+                resp = client.get("/")
+                parser = _HTMLInventoryParser()
+                parser.feed(resp.text)
+                forms = parser.forms
+                fields = parser.fields
+                files = parser.files
+                limitations.append("External HTML scan only; who added or changed items is unknown without backend/API/agent access.")
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to reach {clean_url}: {exc}")
+
+    now = datetime.now(timezone.utc)
+    job = DiscoveryJob(
+        system_id=system.id,
+        connector_id=connector.id,
+        status="completed" if not warnings else "partial",
+        completeness="complete" if not warnings else "partial",
+        object_count=len(forms) + len(fields) + len(files),
+        limitations=limitations + warnings,
+        started_at=now,
+        completed_at=now,
+    )
+    db.add(job)
+    db.flush()
+
+    for f_item in forms:
+        db.add(
+            DiscoveredObject(
+                job_id=job.id,
+                system_id=system.id,
+                object_type="form",
+                object_key=f"form:{f_item['name']}",
+                name=str(f_item["name"]),
+                properties=f_item,
+                source_modified_at=f_item.get("modified"),
+            )
+        )
+    for fld in fields:
+        db.add(
+            DiscoveredObject(
+                job_id=job.id,
+                system_id=system.id,
+                object_type="field",
+                object_key=f"field:{fld.get('form_name')}:{fld['name']}",
+                name=str(fld["name"]),
+                parent_key=fld.get("form_name"),
+                properties=fld,
+                source_modified_at=fld.get("modified"),
+            )
+        )
+    for fl in files:
+        db.add(
+            DiscoveredObject(
+                job_id=job.id,
+                system_id=system.id,
+                object_type="file",
+                object_key=f"file:{fl['name']}",
+                name=str(fl["name"]),
+                parent_key=fl.get("attached_to"),
+                properties=fl,
+                source_modified_at=fl.get("modified"),
+            )
+        )
+    db.commit()
+
+    ingest_events(
+        db,
+        system=system,
+        connector_id=connector.id,
+        items=[
+            EventIngestItem(
+                event_type="system.inventory.discovered",
+                event_category="System Discovery",
+                event_source=f"{connector.connector_type}_inventory_discovery",
+                component_type="system",
+                component_name=system.name,
+                source_event_id=f"inv-{job.id}",
+                metadata={"forms": len(forms), "fields": len(fields), "files": len(files), "warnings": warnings},
+            )
+        ],
+    )
+
+    return {
+        "job_id": str(job.id),
+        "forms_count": len(forms),
+        "fields_count": len(fields),
+        "files_count": len(files),
+        "limitations": job.limitations,
+    }
+
+
+@router.get("/systems/{system_id}/inventory-summary")
+def get_system_inventory_summary(
+    system_id: uuid.UUID,
+    user: InternalUser = Depends(require_permission("systems.read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    assert_system_access(db, user, system_id)
+    latest_job = db.scalar(
+        select(DiscoveryJob).where(DiscoveryJob.system_id == system_id).order_by(DiscoveryJob.started_at.desc()).limit(1)
+    )
+    if not latest_job:
+        return {"forms": [], "fields": [], "files": [], "limitations": []}
+
+    objs = db.scalars(select(DiscoveredObject).where(DiscoveredObject.job_id == latest_job.id)).all()
+    return {
+        "job_id": str(latest_job.id),
+        "discovered_at": latest_job.started_at.isoformat(),
+        "limitations": latest_job.limitations,
+        "forms": [o.properties for o in objs if o.object_type == "form"],
+        "fields": [o.properties for o in objs if o.object_type == "field"],
+        "files": [o.properties for o in objs if o.object_type == "file"],
+    }

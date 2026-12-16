@@ -1,0 +1,14 @@
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "audit360_frappe"
+authors = [{name = "AUDIT360"}]
+description = "Frappe connector for AUDIT360 audit platform"
+requires-python = ">=3.10"
+dependencies = ["requests>=2.28"]
+dynamic = ["version"]
+
+[tool.flit.module]
+name = "audit360_frappe"
