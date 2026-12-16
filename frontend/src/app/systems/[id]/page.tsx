@@ -67,15 +67,6 @@ interface InventorySummary {
   files: Array<Record<string, unknown>>;
 }
 
-const EVENT_PRESETS = [
-  { label: "Setting / Configuration Changed", category: "Configuration Change", type: "config.changed" },
-  { label: "Data / Document Updated", category: "Application Activity", type: "document.updated" },
-  { label: "User Login / Access", category: "Authentication and Access", type: "auth.access" },
-  { label: "Database Change", category: "Database Activity", type: "db.changed" },
-  { label: "API / Integration Event", category: "API and Integration", type: "api.event" },
-  { label: "Security Alert", category: "Security Events", type: "security.alert" },
-];
-
 function getFormSortValue(
   f: Record<string, unknown>,
   key: "name" | "module" | "added_by" | "changed_by" | "modified",
@@ -162,14 +153,6 @@ export default function SystemAuditWorkbenchPage() {
     },
   );
 
-  // Simple Log Form
-  const [presetIdx, setPresetIdx] = useState(0);
-  const [who, setWho] = useState("");
-  const [whatAffected, setWhatAffected] = useState("");
-  const [fieldChanged, setFieldChanged] = useState("");
-  const [beforeVal, setBeforeVal] = useState("");
-  const [afterVal, setAfterVal] = useState("");
-
   // Advanced snapshot compare
   const [fromSnap, setFromSnap] = useState("");
   const [toSnap, setToSnap] = useState("");
@@ -205,43 +188,6 @@ export default function SystemAuditWorkbenchPage() {
     }, 15000);
     return () => window.clearInterval(timer);
   }, [load]);
-
-  async function recordSimpleLog(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setMessage(null);
-    const preset = EVENT_PRESETS[presetIdx];
-    try {
-      await apiFetch("/events/ingest", {
-        method: "POST",
-        body: JSON.stringify({
-          system_id: systemId,
-          events: [
-            {
-              event_type: preset.type,
-              event_category: preset.category,
-              event_source: "auditor_entry",
-              actor_id: who.trim() || null,
-              actor_name: who.trim() || null,
-              component_name: whatAffected.trim(),
-              property_name: fieldChanged.trim() || null,
-              old_value: beforeVal.trim() || null,
-              new_value: afterVal.trim() || null,
-            },
-          ],
-        }),
-      });
-      setWho("");
-      setWhatAffected("");
-      setFieldChanged("");
-      setBeforeVal("");
-      setAfterVal("");
-      setMessage("Audit log saved.");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save audit log");
-    }
-  }
 
   async function syncLiveLogs() {
     setError(null);
@@ -621,81 +567,6 @@ export default function SystemAuditWorkbenchPage() {
         </div>
         );
       })()}
-
-      {/* Simple Plain-English Log Entry */}
-      <form onSubmit={recordSimpleLog} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-        <div>
-          <h2 className="font-semibold">Record an Audit Log</h2>
-          <p className="text-xs text-slate-500">Log any change, login, or activity observed on this client system.</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">What happened?</label>
-            <select
-              value={presetIdx}
-              onChange={(e) => setPresetIdx(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-            >
-              {EVENT_PRESETS.map((p, idx) => (
-                <option key={p.label} value={idx}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Who did it? (optional)</label>
-            <input
-              value={who}
-              onChange={(e) => setWho(e.target.value)}
-              placeholder="e.g. rahul@soleos.com"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">What was affected?</label>
-            <input
-              required
-              value={whatAffected}
-              onChange={(e) => setWhatAffected(e.target.value)}
-              placeholder="e.g. Sales Invoice, User Role"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-            />
-          </div>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Field / Setting (optional)</label>
-            <input
-              value={fieldChanged}
-              onChange={(e) => setFieldChanged(e.target.value)}
-              placeholder="e.g. Discount Limit"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Old Value (optional)</label>
-            <input
-              value={beforeVal}
-              onChange={(e) => setBeforeVal(e.target.value)}
-              placeholder="e.g. 10%"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">New Value (optional)</label>
-            <input
-              value={afterVal}
-              onChange={(e) => setAfterVal(e.target.value)}
-              placeholder="e.g. 25%"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-            />
-          </div>
-        </div>
-        <button type="submit" className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-medium text-white hover:bg-indigo-500">
-          Save Audit Log
-        </button>
-      </form>
 
       {/* Audit Log Timeline */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
