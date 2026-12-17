@@ -3,13 +3,16 @@ from __future__ import annotations
 from celery import Celery
 
 from app.config.settings import get_settings
+from app.workers.queues import DEFAULT_QUEUE
+from app.workers.schedules import CELERY_BEAT_SCHEDULE
 
 settings = get_settings()
 
 celery_app = Celery(
-    "audit360",
+    "veridox",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
+    include=["app.workers.tasks.maintenance"],
 )
 
 celery_app.conf.update(
@@ -20,10 +23,11 @@ celery_app.conf.update(
     enable_utc=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
-    task_default_queue="event_processing",
+    task_default_queue=DEFAULT_QUEUE,
+    beat_schedule=CELERY_BEAT_SCHEDULE,
 )
 
 
-@celery_app.task(name="audit360.health.ping")
+@celery_app.task(name="veridox.health.ping")
 def health_ping() -> dict[str, str]:
     return {"status": "ok"}

@@ -1,11 +1,11 @@
-# AUDIT360 Windows Server Production Deployment
+# VERIDOX Windows Server Production Deployment
 
 ## Target Environment
 - **Target OS:** Windows Server (with Hyper-V Linux VM running Ubuntu 24.04 LTS + Docker Engine & Compose v2, or validated Linux container host).
 - **Access Model:** Static IPv4 address over HTTPS (IP-SAN TLS certificate or internal CA); no DNS domain assumed.
 
 ## Required Services
-- `postgres` (PostgreSQL 16) — Central AUDIT360 relational database.
+- `postgres` (PostgreSQL 16) — Central VERIDOX relational database.
 - `redis` (Redis 7) — Celery broker, result backend, and short-lived coordination.
 - `minio` — Private encrypted S3-compatible object storage for evidence artifacts.
 - `backend` — FastAPI modular monolith (`uvicorn app.main:app`).

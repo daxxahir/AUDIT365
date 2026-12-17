@@ -71,10 +71,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const onAuthChange = () => {
       void syncUser();
     };
-    window.addEventListener("audit360-auth-changed", onAuthChange);
+    window.addEventListener("veridox-auth-changed", onAuthChange);
     return () => {
       active = false;
-      window.removeEventListener("audit360-auth-changed", onAuthChange);
+      window.removeEventListener("veridox-auth-changed", onAuthChange);
     };
   }, []);
 
@@ -93,7 +93,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setUserMenuOpen(false);
+    setSidebarOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setSidebarOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen]);
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -119,16 +129,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={dark ? "dark" : ""}>
-      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-indigo-600 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex overflow-x-clip">
+        {sidebarOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+            onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
+          />
+        )}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 w-64 flex flex-col transform bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-transform lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${
+          aria-label="Primary navigation"
+          className={`fixed inset-y-0 left-0 z-40 w-64 flex flex-col transform bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
           <div className="flex h-16 shrink-0 items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
             <Link href="/" className="flex items-center gap-2 font-bold tracking-tight text-lg">
               <ShieldCheck className="h-6 w-6 text-indigo-500" />
-              <span>AUDIT360</span>
+              <span>VERIDOX</span>
             </Link>
             <button
               type="button"
@@ -142,15 +166,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
             {visibleNav.map((item) => {
               const Icon = item.icon;
-              const active = pathname === item.href;
+              const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                     active
-                      ? "bg-indigo-600 text-white"
-                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -241,31 +266,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <div className="flex-1 flex flex-col min-w-0">
-          <header className="sticky top-0 z-30 h-16 shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-0 z-30 h-16 shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between">
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="lg:hidden p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800"
                 aria-label="Open navigation"
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <div className="flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                <span>AUDIT360</span>
+              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 min-w-0 truncate">
+                <span className="font-semibold text-slate-700 dark:text-slate-300">VERIDOX</span>
                 {segments.map((seg) => (
                   <React.Fragment key={seg}>
-                    <ChevronRight className="h-4 w-4" />
-                    <span className="capitalize font-medium text-slate-800 dark:text-slate-200">{seg}</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span className="capitalize font-medium text-slate-900 dark:text-slate-100 truncate">{seg}</span>
                   </React.Fragment>
                 ))}
-              </div>
+              </nav>
             </div>
 
             <div className="flex items-center gap-3" />
           </header>
 
-          <main className="flex-1 p-4 lg:p-6">{children}</main>
+          <main id="main-content" className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
+            <div className="mx-auto w-full max-w-7xl">{children}</div>
+          </main>
         </div>
       </div>
     </div>

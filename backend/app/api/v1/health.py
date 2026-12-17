@@ -7,17 +7,15 @@ from fastapi import APIRouter, status
 from fastapi.responses import JSONResponse
 
 from app.config.settings import get_settings
+from app.core.redis_client import get_redis_client
 from app.database.session import check_database_health
 
 router = APIRouter(tags=["health"])
 
 
-def _check_redis(redis_url: str) -> bool:
-    client = redis.Redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
-    try:
-        return bool(client.ping())
-    finally:
-        client.close()
+def _check_redis(_: str) -> bool:
+    client = get_redis_client()
+    return bool(client.ping())
 
 
 def _health_payload() -> tuple[int, dict]:

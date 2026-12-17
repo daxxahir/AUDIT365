@@ -1,4 +1,4 @@
-export interface Audit360Event {
+export interface VeridoxEvent {
   event_type: string;
   event_category: string;
   event_source: string;
@@ -7,8 +7,8 @@ export interface Audit360Event {
   metadata?: Record<string, unknown>;
 }
 
-export class Audit360Client {
-  private buffer: Audit360Event[] = [];
+export class VeridoxClient {
+  private buffer: VeridoxEvent[] = [];
 
   constructor(
     private readonly baseUrl: string,
@@ -16,7 +16,7 @@ export class Audit360Client {
     private readonly systemId: string,
   ) {}
 
-  queueEvent(event: Audit360Event): void {
+  queueEvent(event: VeridoxEvent): void {
     this.buffer.push({
       ...event,
       source_event_id: event.source_event_id || crypto.randomUUID(),
@@ -34,7 +34,7 @@ export class Audit360Client {
       body: JSON.stringify({ system_id: this.systemId, events: this.buffer }),
     });
     if (!res.ok) {
-      throw new Error(`AUDIT360 ingest failed: ${res.status}`);
+      throw new Error(`VERIDOX ingest failed: ${res.status}`);
     }
     const data = (await res.json()) as { accepted: number; duplicates: number };
     this.buffer = [];

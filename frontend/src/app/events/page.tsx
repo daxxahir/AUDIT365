@@ -6,6 +6,7 @@ import { AlertTriangle, ShieldAlert } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
 import { apiFetch } from "@/services/api";
+import { formatAuditValue } from "@/utils/format";
 import {
   isFailedLoginEvent,
   isSuspiciousEvent,
@@ -136,47 +137,47 @@ export default function EventsPage() {
       {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
 
       {unreviewedAnomalies.length > 0 && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+        <div className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-semibold text-sm text-amber-300">
+            <div className="flex items-center gap-2 font-semibold text-sm text-amber-800 dark:text-amber-300">
               <ShieldAlert className="h-4 w-4" />
               <span>{unreviewedAnomalies.length} Unreviewed Suspicious Activity Alert(s)</span>
             </div>
           </div>
           <div className="space-y-2">
             {unreviewedAnomalies.map((a) => (
-              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-slate-950/50 px-3 py-2 text-xs">
+              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-500/20 bg-white dark:bg-slate-900/80 px-3 py-2 text-xs">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <span className="rounded bg-red-500/20 text-red-300 px-1.5 py-0.5 uppercase font-mono text-[10px]">
+                    <span className="rounded bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300 px-1.5 py-0.5 uppercase font-mono text-[10px] font-semibold">
                       {a.risk_level}
                     </span>
-                    <span className="font-mono font-semibold">{a.rule_code}</span>
-                    <Link href={`/systems/${a.system_id}`} className="text-indigo-400 hover:underline">
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{a.rule_code}</span>
+                    <Link href={`/systems/${a.system_id}`} className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium">
                       Open System
                     </Link>
                   </div>
-                  <div className="text-slate-300">{a.explanation}</div>
+                  <div className="text-slate-600 dark:text-slate-300">{a.explanation}</div>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => void reviewAnomaly(a.id, "confirmed_suspicious")}
-                    className="rounded border border-red-500/40 px-2 py-1 text-red-300 hover:bg-red-500/10"
+                    className="rounded border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-transparent px-2 py-1 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/10 font-medium"
                   >
                     Confirm Suspicious
                   </button>
                   <button
                     type="button"
                     onClick={() => void reviewAnomaly(a.id, "false_positive")}
-                    className="rounded border border-slate-600 px-2 py-1 text-slate-300 hover:bg-slate-800"
+                    className="rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-transparent px-2 py-1 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
                   >
                     False Positive
                   </button>
                   <button
                     type="button"
                     onClick={() => void reviewAnomaly(a.id, "resolved")}
-                    className="rounded border border-emerald-500/40 px-2 py-1 text-emerald-300 hover:bg-emerald-500/10"
+                    className="rounded border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-transparent px-2 py-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/10 font-medium"
                   >
                     Resolve
                   </button>
@@ -187,14 +188,14 @@ export default function EventsPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+      <div className="vx-card flex flex-wrap items-center justify-between gap-3 p-3">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {(
             [
               ["all", `All (${events.length})`],
               ["suspicious", `Suspicious / Security (${suspiciousCount})`],
-              ["failed_logins", "Failed Logins"],
-              ["sensitive_changes", "Sensitive Config / DB"],
+              ["failed_logins", `Failed Logins (${events.filter((e) => isFailedLoginEvent(e)).length})`],
+              ["sensitive_changes", `Sensitive Config / DB (${events.filter((e) => matchesEventQuickFilter(e, "sensitive_changes")).length})`],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -207,9 +208,9 @@ export default function EventsPage() {
               className={`rounded-lg px-2.5 py-1.5 font-medium transition-colors ${
                 quickFilter === key
                   ? key === "suspicious" || key === "failed_logins"
-                    ? "bg-red-600 text-white"
-                    : "bg-indigo-600 text-white"
-                  : "border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-slate-200"
+                    ? "bg-red-600 text-white shadow-sm"
+                    : "bg-indigo-600 text-white shadow-sm"
+                  : "border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               {label}
@@ -277,28 +278,34 @@ export default function EventsPage() {
               return (
               <React.Fragment key={ev.id}>
                 <tr className={`border-b border-slate-100 dark:border-slate-800/60 text-xs ${suspicious ? "bg-red-500/5" : ""}`}>
-                  <td className="px-4 py-3 text-slate-500">{new Date(ev.occurred_at || ev.observed_at).toLocaleString()}</td>
+                  <td className="px-4 py-3 text-slate-500 whitespace-nowrap tabular-nums">{new Date(ev.occurred_at || ev.observed_at).toLocaleString()}</td>
                   <td className="px-4 py-3 font-medium">
                     <div className="flex items-center gap-1.5">
                       <span>{ev.event_category}</span>
                       {suspicious && (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-red-500/15 text-red-400 px-1.5 py-0.5 text-[10px] font-medium">
+                        <span className="inline-flex items-center gap-0.5 rounded bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-400 px-1.5 py-0.5 text-[10px] font-medium">
                           <AlertTriangle className="h-2.5 w-2.5" />
                           {failedLogin ? "Failed Login" : "Review"}
                         </span>
                       )}
                     </div>
                   </td>
-                  <td className="px-4 py-3">{ev.actor_name || ev.actor_id || "Unknown"}</td>
-                  <td className="px-4 py-3">
-                    {ev.component_name || "-"}
+                  <td className="px-4 py-3 max-w-[160px] truncate" title={ev.actor_name || ev.actor_id || "Unknown"}>{ev.actor_name || ev.actor_id || "Unknown"}</td>
+                  <td className="px-4 py-3 max-w-[180px] truncate" title={`${ev.component_name || "—"}${ev.record_id ? ` / ${ev.record_id}` : ""}`}>
+                    {ev.component_name || "—"}
                     {ev.record_id ? ` / ${ev.record_id}` : ""}
                   </td>
-                  <td className="px-4 py-3 font-mono">{ev.field_name || ev.property_name || "-"}</td>
-                  <td className="px-4 py-3">
-                    {ev.old_value !== null || ev.new_value !== null
-                      ? `${typeof ev.old_value === "object" ? JSON.stringify(ev.old_value) : String(ev.old_value ?? "-")} → ${typeof ev.new_value === "object" ? JSON.stringify(ev.new_value) : String(ev.new_value ?? "-")}`
-                      : "-"}
+                  <td className="px-4 py-3 font-mono max-w-[140px] truncate" title={ev.field_name || ev.property_name || "—"}>{ev.field_name || ev.property_name || "—"}</td>
+                  <td className="px-4 py-3 font-mono max-w-[220px] truncate" title={`${formatAuditValue(ev.old_value, 120)} → ${formatAuditValue(ev.new_value, 120)}`}>
+                    {ev.old_value !== null || ev.new_value !== null ? (
+                      <>
+                        <span className="text-slate-500">{formatAuditValue(ev.old_value, 32)}</span>
+                        <span className="mx-1 text-slate-400">→</span>
+                        <span className="text-emerald-700 dark:text-emerald-400">{formatAuditValue(ev.new_value, 32)}</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <button

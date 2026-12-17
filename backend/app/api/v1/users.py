@@ -4,8 +4,8 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.security import hash_password
 from app.database.session import get_db
@@ -58,7 +58,33 @@ def list_users(
     db: Session = Depends(get_db),
 ) -> list[UserOut]:
     users = db.scalars(select(InternalUser).order_by(InternalUser.created_at.desc())).all()
-    return [_to_user_out(db, u) for u in users]
+    if not users:
+        return []
+    user_ids = [u.id for u in users]
+    ur_rows = db.scalars(
+        select(UserRole)
+        .where(UserRole.user_id.in_(user_ids))
+        .options(selectinload(UserRole.role).selectinload(Role.role_permissions).selectinload(RolePermission.permission))
+    ).all()
+    roles_by_user: dict[uuid.UUID, list[str]] = {uid: [] for uid in user_ids}
+    perms_by_user: dict[uuid.UUID, set[str]] = {uid: set() for uid in user_ids}
+    for ur in ur_rows:
+        roles_by_user[ur.user_id].append(ur.role.name)
+        for rp in ur.role.role_permissions:
+            perms_by_user[ur.user_id].add(rp.permission.code)
+    return [
+        UserOut(
+            id=u.id,
+            email=u.email,
+            display_name=u.display_name,
+            status=u.status,
+            must_change_password=u.must_change_password,
+            roles=roles_by_user[u.id],
+            permissions=sorted(perms_by_user[u.id]),
+            created_at=u.created_at,
+        )
+        for u in users
+    ]
 
 
 @router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -87,6 +113,7 @@ def create_user(
         for r in roles:
             db.add(UserRole(user_id=user.id, role_id=r.id))
     db.commit()
+    db.info.pop("_rbac_cache", None)
     db.refresh(user)
     record_access_log(db, action="users.create", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="internal_user", resource_id=str(user.id), request=request)
     return _to_user_out(db, user)
@@ -120,6 +147,7 @@ def update_user(
         for r in roles:
             db.add(UserRole(user_id=user.id, role_id=r.id))
     db.commit()
+    db.info.pop("_rbac_cache", None)
     db.refresh(user)
     record_access_log(db, action="users.update", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="internal_user", resource_id=str(user.id), request=request)
     return _to_user_out(db, user)
@@ -139,8 +167,10 @@ def admin_reset_password(
     user.password_hash = hash_password(payload.new_password)
     user.must_change_password = payload.must_change_password
     now = datetime.now(timezone.utc)
-    for s in db.scalars(select(RefreshSession).where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))).all():
-        s.revoked_at = now
+    db.execute(
+        text("CALL public.sp_revoke_user_sessions(:user_id, :revoked_at, NULL)"),
+        {"user_id": user.id, "revoked_at": now},
+    )
     db.commit()
     record_access_log(db, action="users.reset_password", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="internal_user", resource_id=str(user.id), request=request)
     return {"reset": True}
@@ -178,20 +208,21 @@ def list_roles(
     _: InternalUser = Depends(require_permission("roles.read")),
     db: Session = Depends(get_db),
 ) -> list[RoleOut]:
-    roles = db.scalars(select(Role).order_by(Role.name)).all()
-    out: list[RoleOut] = []
-    for r in roles:
-        perm_codes = [
-            p.code
-            for p in db.scalars(
-                select(Permission)
-                .join(RolePermission, RolePermission.permission_id == Permission.id)
-                .where(RolePermission.role_id == r.id)
-                .order_by(Permission.code)
-            ).all()
-        ]
-        out.append(RoleOut(id=r.id, name=r.name, description=r.description, is_system=r.is_system, permissions=perm_codes))
-    return out
+    roles = db.scalars(
+        select(Role)
+        .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
+        .order_by(Role.name)
+    ).all()
+    return [
+        RoleOut(
+            id=r.id,
+            name=r.name,
+            description=r.description,
+            is_system=r.is_system,
+            permissions=sorted(rp.permission.code for rp in r.role_permissions),
+        )
+        for r in roles
+    ]
 
 
 @router.post("/roles", response_model=RoleOut, status_code=status.HTTP_201_CREATED)
@@ -210,6 +241,7 @@ def create_role(
     for p in perms:
         db.add(RolePermission(role_id=role.id, permission_id=p.id))
     db.commit()
+    db.info.pop("_rbac_cache", None)
     record_access_log(db, action="roles.create", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="role", resource_id=str(role.id), request=request)
     return RoleOut(id=role.id, name=role.name, description=role.description, is_system=role.is_system, permissions=sorted(p.code for p in perms))
 
@@ -234,6 +266,7 @@ def set_role_permissions(
     for p in perms:
         db.add(RolePermission(role_id=role.id, permission_id=p.id))
     db.commit()
+    db.info.pop("_rbac_cache", None)
     record_access_log(db, action="roles.permissions_updated", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="role", resource_id=str(role.id), request=request)
     return RoleOut(id=role.id, name=role.name, description=role.description, is_system=role.is_system, permissions=sorted(p.code for p in perms))
 

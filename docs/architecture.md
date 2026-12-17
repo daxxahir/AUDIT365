@@ -1,4 +1,4 @@
-# AUDIT360 Architecture and Delivery Plan
+# VERIDOX Architecture and Delivery Plan
 
 **Status:** Architecture proposal with an initial runnable foundation implemented.  
 **Scope:** Multi-tenant audit platform with independent connectors, historical inventory, field-level change events, and explicit coverage reporting.
@@ -202,7 +202,7 @@ Production sizing, RPO/RTO, residency, and retention must be set from expected e
 ## 9. Proposed application folder structure
 
 ```text
-audit360/
+veridox/
   apps/
     api/                  # FastAPI routes, auth, OpenAPI
     web/                  # React / Next.js dashboard and explorer

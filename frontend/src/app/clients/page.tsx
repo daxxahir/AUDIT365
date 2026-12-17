@@ -79,18 +79,27 @@ export default function ClientsPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Clients</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Clients</h1>
         <p className="text-xs text-slate-500 mt-1">Click any client to manage Contacts, Authorizations, and Engagements.</p>
       </div>
       {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
 
-      <form onSubmit={handleCreate} className="grid gap-3 sm:grid-cols-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-        <input required placeholder="Client Code (e.g. ACME)" value={clientCode} onChange={(e) => setClientCode(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <input required placeholder="Company Name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <input placeholder="Industry" value={industry} onChange={(e) => setIndustry(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+      <form onSubmit={handleCreate} className="vx-card grid gap-3 sm:grid-cols-2 lg:grid-cols-4 p-4 items-end">
+        <div>
+          <label htmlFor="client-code" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Client Code</label>
+          <input id="client-code" required placeholder="e.g. ACME" value={clientCode} onChange={(e) => setClientCode(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="company-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Company Name</label>
+          <input id="company-name" required placeholder="Company Name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="client-industry" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Industry</label>
+          <input id="client-industry" placeholder="Optional" value={industry} onChange={(e) => setIndustry(e.target.value)} className="vx-input" />
+        </div>
+        <button type="submit" className="vx-btn-primary h-[38px]">
           Add Client
         </button>
       </form>
@@ -113,24 +122,24 @@ export default function ClientsPage() {
               <tr key={c.id} className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800/40">
                 <td className="px-4 py-3 font-mono text-xs">{c.client_code}</td>
                 <td className="px-4 py-3 font-medium">
-                  <Link href={`/clients/${c.id}`} className="text-indigo-400 hover:underline">
+                  <Link href={`/clients/${c.id}`} className="text-indigo-600 dark:text-indigo-400 hover:underline">
                     {c.company_name}
                   </Link>
                 </td>
-                <td className="px-4 py-3">{c.industry || "-"}</td>
+                <td className="px-4 py-3">{c.industry || "—"}</td>
                 <td className="px-4 py-3 capitalize">{c.status}</td>
                 <td className="px-4 py-3 capitalize">{c.risk_classification}</td>
-                <td className="px-4 py-3 flex gap-2">
+                <td className="px-4 py-3 flex items-center gap-2">
                   <Link
                     href={`/clients/${c.id}`}
-                    className="rounded border border-indigo-500/40 px-2.5 py-1 text-xs text-indigo-400 hover:bg-indigo-500/10"
+                    className="vx-btn-accent-outline"
                   >
                     Contacts &amp; Auth
                   </Link>
                   <button
                     type="button"
                     onClick={() => void handleDelete(c.id, c.company_name)}
-                    className="rounded border border-red-400/50 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                    className="vx-btn-danger-outline"
                   >
                     Delete
                   </button>

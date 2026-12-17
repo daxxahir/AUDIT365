@@ -8,7 +8,7 @@ from starlette.responses import Response
 
 from app.core.logging import request_id_ctx
 
-logger = logging.getLogger("audit360.http")
+logger = logging.getLogger("veridox.http")
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):

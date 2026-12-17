@@ -37,7 +37,7 @@ class AIUsageRecord(Base):
     query_text: Mapped[str] = mapped_column(Text, nullable=False)
     answer_text: Mapped[str] = mapped_column(Text, nullable=False)
     citations: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    model_name: Mapped[str] = mapped_column(String(120), nullable=False, default="audit360-grounded-planner-v1")
+    model_name: Mapped[str] = mapped_column(String(120), nullable=False, default="veridox-grounded-planner-v1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 

@@ -27,14 +27,14 @@ from app.middleware.request_id import RequestIdMiddleware
 
 settings = get_settings()
 configure_logging(level=settings.log_level, fmt=settings.log_format)
-logger = logging.getLogger("audit360.app")
+logger = logging.getLogger("veridox.app")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    logger.info("AUDIT360 backend starting (env=%s, version=%s)", settings.app_env, settings.app_version)
+    logger.info("VERIDOX backend starting (env=%s, version=%s)", settings.app_env, settings.app_version)
     yield
-    logger.info("AUDIT360 backend shutting down")
+    logger.info("VERIDOX backend shutting down")
 
 
 def create_app() -> FastAPI:

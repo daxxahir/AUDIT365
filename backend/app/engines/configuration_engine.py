@@ -49,8 +49,8 @@ def create_snapshot(
     db.add(snap)
     db.flush()
 
-    for c in safe_components:
-        db.add(
+    db.add_all(
+        [
             ConfigurationSnapshotItem(
                 snapshot_id=snap.id,
                 component_key=c["component_key"],
@@ -60,7 +60,9 @@ def create_snapshot(
                 properties=c.get("properties", {}),
                 source_modified_at=c.get("source_modified_at"),
             )
-        )
+            for c in safe_components
+        ]
+    )
     db.commit()
     db.refresh(snap)
     return snap
@@ -230,8 +232,8 @@ def compare_snapshots(
                     )
                 )
 
-    for d in diffs:
-        db.add(d)
+    if diffs:
+        db.add_all(diffs)
     comp.diff_count = len(diffs)
     db.commit()
     db.refresh(comp)

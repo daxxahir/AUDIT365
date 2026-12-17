@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
 from app.connectors.frappe import FrappeConnector, validate_outbound_url  # noqa: F401 - ensures registration
+from app.core.security import decrypt_connector_secret
 from app.database.session import get_db
 from app.engines.event_engine import ingest_events
 from app.models.discovery import DiscoveredObject, DiscoveryJob
@@ -315,7 +316,7 @@ def discover_system_inventory(
     )
     headers = {"Accept": "application/json"}
     if cred:
-        secret = _decrypt_secret(cred.encrypted_secret)
+        secret = decrypt_connector_secret(cred.encrypted_secret)
         headers["Authorization"] = f"token {secret}" if ":" in secret else f"Bearer {secret}"
 
     forms: list[dict[str, Any]] = []

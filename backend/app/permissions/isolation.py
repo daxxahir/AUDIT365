@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.models.identity import InternalUser
@@ -41,18 +41,11 @@ def assert_engagement_access(db: Session, user: InternalUser, engagement_id: uui
 
 
 def assert_client_access(db: Session, user: InternalUser, client_id: uuid.UUID) -> None:
-    if is_global_org_role(db, user):
-        return
-    assigned_engs = get_assigned_engagement_ids(db, user.id)
-    if not assigned_engs:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No access to this client")
-    match = db.scalar(
-        select(AuditEngagement.id).where(
-            AuditEngagement.client_id == client_id,
-            AuditEngagement.id.in_(assigned_engs),
-        )
+    allowed = db.scalar(
+        text("SELECT public.fn_check_user_client_access(:user_id, :client_id)"),
+        {"user_id": user.id, "client_id": client_id},
     )
-    if not match:
+    if not allowed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No access to this client")
 
 

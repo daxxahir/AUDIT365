@@ -28,8 +28,8 @@ def clean_stage10_tables() -> None:
 
 def test_legal_hold_blocks_deletion_and_backup_verifies() -> None:
     client = TestClient(app)
-    client.post("/api/v1/auth/bootstrap", json={"email": "admin@audit360.internal", "display_name": "Admin", "password": "StrongPass!2026#"})
-    tok = client.post("/api/v1/auth/login", json={"email": "admin@audit360.internal", "password": "StrongPass!2026#"}).json()["access_token"]
+    client.post("/api/v1/auth/bootstrap", json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"})
+    tok = client.post("/api/v1/auth/login", json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"}).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
 
     c = client.post("/api/v1/clients", headers=hdr, json={"client_code": "GOV1", "company_name": "Gov Corp"}).json()
@@ -39,7 +39,7 @@ def test_legal_hold_blocks_deletion_and_backup_verifies() -> None:
     evid = client.post(
         "/api/v1/evidence",
         headers=hdr,
-        json={"system_id": s["id"], "evidence_type": "export", "title": "Audit Export", "source": "manual", "storage_ref": "s3://audit360-evidence/exp.json"},
+        json={"system_id": s["id"], "evidence_type": "export", "title": "Audit Export", "source": "manual", "storage_ref": "s3://veridox-evidence/exp.json"},
     ).json()
 
     hold = client.post("/api/v1/retention/legal-holds", headers=hdr, json={"client_id": c["id"], "reason": "Litigation hold"})

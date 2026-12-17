@@ -28,15 +28,15 @@ $wslDistros = (& wsl --list --verbose 2>&1 | Out-String).Trim()
 $report.WSL = $wsl
 $report.WSLDistributions = $wslDistros
 
-$docker = Start-Process -FilePath 'docker' -ArgumentList 'info' -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\audit360-docker-info.out" -RedirectStandardError "$env:TEMP\audit360-docker-info.err"
+$docker = Start-Process -FilePath 'docker' -ArgumentList 'info' -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\veridox-docker-info.out" -RedirectStandardError "$env:TEMP\veridox-docker-info.err"
 if (-not $docker.WaitForExit(8000)) {
     Stop-Process -Id $docker.Id -Force -ErrorAction SilentlyContinue
     $report.DockerEngine = 'Not responding within 8 seconds'
 } elseif ($docker.ExitCode -eq 0) {
-    $dockerInfo = (Get-Content "$env:TEMP\audit360-docker-info.out" -Raw).Trim()
+    $dockerInfo = (Get-Content "$env:TEMP\veridox-docker-info.out" -Raw).Trim()
     $report.DockerEngine = if ($dockerInfo) { ($dockerInfo -split "`r?`n" | Select-Object -First 2) -join ' ' } else { 'Running' }
 } else {
-    $report.DockerEngine = 'Not available: ' + (Get-Content "$env:TEMP\audit360-docker-info.err" -Raw).Trim()
+    $report.DockerEngine = 'Not available: ' + (Get-Content "$env:TEMP\veridox-docker-info.err" -Raw).Trim()
 }
 
 $report | ConvertTo-Json -Depth 5

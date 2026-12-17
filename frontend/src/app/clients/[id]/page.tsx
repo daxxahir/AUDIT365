@@ -145,7 +145,7 @@ export default function ClientDetailPage() {
     setMessage(null);
     try {
       const docHash = await sha256Hex(authFile, `${clientId}:${authTitle}:${Date.now()}`);
-      const storageRef = `s3://audit360-evidence/authorizations/${clientId}/${authFile ? authFile.name : "authorization.pdf"}`;
+      const storageRef = `s3://veridox-evidence/authorizations/${clientId}/${authFile ? authFile.name : "authorization.pdf"}`;
       await apiFetch(`/clients/${clientId}/authorizations`, {
         method: "POST",
         body: JSON.stringify({

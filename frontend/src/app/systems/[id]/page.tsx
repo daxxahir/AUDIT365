@@ -324,7 +324,7 @@ export default function SystemAuditWorkbenchPage() {
       {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
       {message && <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</div>}
       {integrity && (
-        <div className={`rounded-lg border p-3 text-sm ${integrity.valid ? "border-emerald-400/50 bg-emerald-500/10 text-emerald-300" : "border-red-400/50 bg-red-500/10 text-red-300"}`}>
+        <div className={`rounded-lg border p-3 text-sm ${integrity.valid ? "border-emerald-300 dark:border-emerald-400/50 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "border-red-300 dark:border-red-400/50 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300"}`}>
           {integrity.valid
             ? `All ${integrity.checked} audit log(s) are verified and untampered.`
             : `Warning: Tampering detected after checking ${integrity.checked} log(s).`}
@@ -332,9 +332,9 @@ export default function SystemAuditWorkbenchPage() {
       )}
 
       {anomalies.length > 0 && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+        <div className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-semibold text-sm text-amber-300">
+            <div className="flex items-center gap-2 font-semibold text-sm text-amber-800 dark:text-amber-300">
               <ShieldAlert className="h-4 w-4" />
               <span>Suspicious Activity Review ({anomalies.length})</span>
             </div>
@@ -345,7 +345,7 @@ export default function SystemAuditWorkbenchPage() {
                   setRelatedEventIdsFilter(null);
                   setLogPage(0);
                 }}
-                className="rounded border border-amber-400/40 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-500/20"
+                className="rounded border border-amber-400 dark:border-amber-400/40 bg-white dark:bg-transparent px-2.5 py-1 text-xs text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/20 font-medium"
               >
                 Clear Related Events Filter
               </button>
@@ -353,21 +353,21 @@ export default function SystemAuditWorkbenchPage() {
           </div>
           <div className="space-y-2">
             {anomalies.map((a) => (
-              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-slate-950/50 px-3 py-2.5 text-xs">
+              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-500/20 bg-white dark:bg-slate-900/80 px-3 py-2.5 text-xs">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-red-500/20 text-red-300 px-1.5 py-0.5 uppercase font-mono text-[10px]">
+                    <span className="rounded bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300 px-1.5 py-0.5 uppercase font-mono text-[10px] font-semibold">
                       {a.risk_level}
                     </span>
-                    <span className="font-mono font-semibold">{a.rule_code}</span>
-                    <span className="rounded border border-slate-700 px-1.5 py-0.5 capitalize text-[10px] text-slate-300">
+                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{a.rule_code}</span>
+                    <span className="rounded border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 capitalize text-[10px] text-slate-700 dark:text-slate-300">
                       {a.feedback_status.replace("_", " ")}
                     </span>
-                    <span className="text-slate-400">
+                    <span className="text-slate-500 dark:text-slate-400">
                       {a.related_event_ids.length} event(s)
                     </span>
                   </div>
-                  <div className="text-slate-300">{a.explanation}</div>
+                  <div className="text-slate-600 dark:text-slate-300">{a.explanation}</div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {a.related_event_ids.length > 0 && (
@@ -378,7 +378,7 @@ export default function SystemAuditWorkbenchPage() {
                         setActiveTab("logs");
                         setLogPage(0);
                       }}
-                      className="rounded border border-indigo-500/40 px-2 py-1 text-indigo-300 hover:bg-indigo-500/10"
+                      className="rounded border border-indigo-300 dark:border-indigo-500/40 bg-indigo-50 dark:bg-transparent px-2 py-1 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/10 font-medium"
                     >
                       Filter Related Events
                     </button>
@@ -387,7 +387,7 @@ export default function SystemAuditWorkbenchPage() {
                     <button
                       type="button"
                       onClick={() => void reviewAnomaly(a.id, "confirmed_suspicious")}
-                      className="rounded border border-red-500/40 px-2 py-1 text-red-300 hover:bg-red-500/10"
+                      className="rounded border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-transparent px-2 py-1 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/10 font-medium"
                     >
                       Confirm Suspicious
                     </button>
@@ -396,7 +396,7 @@ export default function SystemAuditWorkbenchPage() {
                     <button
                       type="button"
                       onClick={() => void reviewAnomaly(a.id, "false_positive")}
-                      className="rounded border border-slate-600 px-2 py-1 text-slate-300 hover:bg-slate-800"
+                      className="rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-transparent px-2 py-1 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
                     >
                       False Positive
                     </button>
@@ -405,7 +405,7 @@ export default function SystemAuditWorkbenchPage() {
                     <button
                       type="button"
                       onClick={() => void reviewAnomaly(a.id, "resolved")}
-                      className="rounded border border-emerald-500/40 px-2 py-1 text-emerald-300 hover:bg-emerald-500/10"
+                      className="rounded border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-transparent px-2 py-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/10 font-medium"
                     >
                       Resolve
                     </button>

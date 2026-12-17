@@ -28,8 +28,8 @@ def clean_stage11_tables() -> None:
 
 def test_connector_catalog_and_agent_enrollment_revocation() -> None:
     client = TestClient(app)
-    client.post("/api/v1/auth/bootstrap", json={"email": "admin@audit360.internal", "display_name": "Admin", "password": "StrongPass!2026#"})
-    tok = client.post("/api/v1/auth/login", json={"email": "admin@audit360.internal", "password": "StrongPass!2026#"}).json()["access_token"]
+    client.post("/api/v1/auth/bootstrap", json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"})
+    tok = client.post("/api/v1/auth/login", json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"}).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
 
     cat = client.get("/api/v1/connectors/catalog", headers=hdr).json()["connectors"]

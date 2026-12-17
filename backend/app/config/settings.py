@@ -15,7 +15,7 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
-    app_name: str = "AUDIT360"
+    app_name: str = "VERIDOX"
     app_env: str = "development"
     app_version: str = "0.1.0"
     api_v1_prefix: str = "/api/v1"
@@ -28,17 +28,18 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://127.0.0.1:3000", "http://localhost:3000"]
     )
 
-    database_url: str = "postgresql+psycopg://audit360:audit360_dev_password@127.0.0.1:5432/audit360"
+    database_url: str = "postgresql+psycopg://veridox:veridox_dev_password@127.0.0.1:5432/veridox"
     redis_url: str = "redis://127.0.0.1:6379/0"
     celery_broker_url: str = "redis://127.0.0.1:6379/0"
     celery_result_backend: str = "redis://127.0.0.1:6379/1"
 
     jwt_secret_key: str = "dev-only-change-in-production-32-bytes"
+    connector_encryption_key: str | None = None
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
 
     s3_endpoint_url: str = "http://127.0.0.1:9000"
-    s3_bucket_name: str = "audit360-evidence"
+    s3_bucket_name: str = "veridox-evidence"
     s3_region: str = "us-east-1"
 
 

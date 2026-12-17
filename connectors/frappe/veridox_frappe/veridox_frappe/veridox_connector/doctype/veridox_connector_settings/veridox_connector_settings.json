@@ -1,0 +1,18 @@
+{
+ "doctype": "DocType",
+ "name": "VERIDOX Connector Settings",
+ "module": "VERIDOX Connector",
+ "issingle": 1,
+ "custom": 0,
+ "engine": "InnoDB",
+ "field_order": ["enabled", "endpoint_url", "connected_system_id", "api_token", "discovery", "coverage_note"],
+ "fields": [
+  {"fieldname": "enabled", "fieldtype": "Check", "label": "Enable Connector", "default": "0"},
+  {"fieldname": "endpoint_url", "fieldtype": "Data", "label": "VERIDOX API Base URL", "reqd": 1, "description": "Reachable URL of VERIDOX, without a trailing slash."},
+  {"fieldname": "connected_system_id", "fieldtype": "Data", "label": "Connected System ID", "reqd": 1, "description": "System ID created in VERIDOX for this Frappe site."},
+  {"fieldname": "api_token", "fieldtype": "Password", "label": "Connector API Token", "description": "Required when VERIDOX authentication is enabled."},
+  {"fieldname": "discovery", "fieldtype": "Section Break", "label": "Inventory Discovery"},
+  {"fieldname": "coverage_note", "fieldtype": "HTML", "label": "Coverage", "options": "<p>Document lifecycle events and metadata accessible through Frappe are collected. Direct SQL, browser views, and every runtime function are not observed unless separately instrumented.</p>"}
+ ],
+ "permissions": [{"role": "System Manager", "read": 1, "write": 1}]
+}

@@ -29,13 +29,13 @@ export interface UserProfile {
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api/v1";
-const ACCESS_KEY = "audit360_access_token";
-const REFRESH_KEY = "audit360_refresh_token";
+const ACCESS_KEY = "veridox_access_token";
+const REFRESH_KEY = "veridox_refresh_token";
 let refreshPromise: Promise<boolean> | null = null;
 
 function notifyAuthChanged(): void {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("audit360-auth-changed"));
+    window.dispatchEvent(new Event("veridox-auth-changed"));
   }
 }
 

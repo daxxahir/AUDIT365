@@ -16,9 +16,11 @@ from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
 from app.connectors.frappe import validate_outbound_url
+from app.core.security import decrypt_connector_secret, encrypt_connector_secret
 from app.database.session import get_db
 from app.engines.event_engine import ingest_events
 from app.models.events import AuditEvent, CollectionCheckpoint
+from app.models.governance import LegalHold
 from app.models.identity import InternalUser
 from app.models.organization import (
     ConnectedSystem,
@@ -104,6 +106,8 @@ def delete_system(
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     system = assert_system_access(db, user, system_id)
+    if db.scalar(select(LegalHold.id).where(LegalHold.client_id == system.client_id, LegalHold.active.is_(True))):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot delete system under active legal hold")
     db.delete(system)
     db.commit()
     record_access_log(db, action="systems.delete", status_val="success", user_id=user.id, actor_email=user.email, resource_type="connected_system", resource_id=str(system_id), request=request)
@@ -135,20 +139,6 @@ def register_system(
         status=system.status,
         created_at=system.created_at,
     )
-
-
-@router.delete("/systems/{system_id}")
-def delete_system(
-    system_id: uuid.UUID,
-    request: Request,
-    user: InternalUser = Depends(require_permission("systems.update")),
-    db: Session = Depends(get_db),
-) -> dict[str, bool]:
-    system = assert_system_access(db, user, system_id)
-    db.delete(system)
-    db.commit()
-    record_access_log(db, action="systems.delete", status_val="success", user_id=user.id, actor_email=user.email, resource_type="connected_system", resource_id=str(system_id), request=request)
-    return {"deleted": True}
 
 
 @router.post("/systems/{system_id}/environments", response_model=EnvironmentOut, status_code=status.HTTP_201_CREATED)
@@ -186,7 +176,7 @@ def create_connector(
     db.add(connector)
     db.flush()
     if payload.secret_payload:
-        encrypted = _fernet().encrypt(payload.secret_payload.encode("utf-8")).decode("utf-8")
+        encrypted = encrypt_connector_secret(payload.secret_payload)
         fingerprint = hashlib.sha256(payload.secret_payload.encode("utf-8")).hexdigest()[:16]
         db.add(
             ConnectorCredential(
@@ -407,7 +397,7 @@ def sync_system_logs(
     )
     headers = {"Accept": "application/json"}
     if cred:
-        raw_secret = _fernet().decrypt(cred.encrypted_secret.encode("utf-8")).decode("utf-8").strip()
+        raw_secret = decrypt_connector_secret(cred.encrypted_secret)
         if ":" in raw_secret:
             headers["Authorization"] = f"token {raw_secret}"
         else:

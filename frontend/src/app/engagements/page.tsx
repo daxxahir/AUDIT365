@@ -145,8 +145,11 @@ export default function EngagementsPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <h1 className="text-2xl font-bold">Audit Engagements</h1>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Audit Engagements</h1>
+        <p className="text-xs text-slate-500 mt-1">Create and activate authorized audit engagements per client.</p>
+      </div>
       {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
       {message && <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</div>}
 
@@ -158,34 +161,46 @@ export default function EngagementsPage() {
             <span>Show all clients</span>
           </label>
         </div>
-        <div className="grid gap-3 sm:grid-cols-5">
-        <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="">Select Client</option>
-          {availableClients.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.client_code} — {c.company_name}
-            </option>
-          ))}
-        </select>
-        <select value={authId} onChange={(e) => setAuthId(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="">No Authorization</option>
-          {auths.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.title} ({a.status})
-            </option>
-          ))}
-        </select>
-        <select value={engType} onChange={(e) => setEngType(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="continuous">Continuous</option>
-          <option value="configuration">Configuration</option>
-          <option value="database">Database</option>
-          <option value="application">Application</option>
-          <option value="security">Security</option>
-          <option value="infrastructure">Infrastructure</option>
-          <option value="api">API</option>
-        </select>
-        <input required placeholder="Engagement Title" value={title} onChange={(e) => setTitle(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end">
+        <div>
+          <label htmlFor="eng-client" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Client</label>
+          <select id="eng-client" required value={clientId} onChange={(e) => setClientId(e.target.value)} className="vx-input">
+            <option value="">Select Client</option>
+            {availableClients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.client_code} — {c.company_name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="eng-auth" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Authorization</label>
+          <select id="eng-auth" value={authId} onChange={(e) => setAuthId(e.target.value)} className="vx-input">
+            <option value="">No Authorization</option>
+            {auths.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.title} ({a.status})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="eng-type" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Type</label>
+          <select id="eng-type" value={engType} onChange={(e) => setEngType(e.target.value)} className="vx-input">
+            <option value="continuous">Continuous</option>
+            <option value="configuration">Configuration</option>
+            <option value="database">Database</option>
+            <option value="application">Application</option>
+            <option value="security">Security</option>
+            <option value="infrastructure">Infrastructure</option>
+            <option value="api">API</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="eng-title" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Engagement Title</label>
+          <input id="eng-title" required placeholder="e.g. FY26 Audit" value={title} onChange={(e) => setTitle(e.target.value)} className="vx-input" />
+        </div>
+        <button type="submit" className="vx-btn-primary h-[38px]">
           Create Engagement
         </button>
         </div>
@@ -223,7 +238,7 @@ export default function EngagementsPage() {
                   <button
                     type="button"
                     onClick={() => void deleteEngagement(e.id, e.title)}
-                    className="rounded border border-red-400/50 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                    className="vx-btn-danger-outline"
                   >
                     Delete
                   </button>

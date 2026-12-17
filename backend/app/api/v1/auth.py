@@ -5,10 +5,11 @@ from datetime import datetime, timedelta, timezone
 
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
+from app.core.redis_client import get_redis_client
 from app.core.security import (
     create_access_token,
     generate_refresh_token,
@@ -44,11 +45,9 @@ LOGIN_IP_WINDOW_SECONDS = 60
 
 def _check_login_rate_limit(request: Request) -> None:
     ip = request.client.host if request.client else "unknown"
-    settings = get_settings()
     try:
-        r = redis.Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1)
-        val = r.get(f"audit360:login_rl:{ip}")
-        r.close()
+        r = get_redis_client()
+        val = r.get(f"veridox:login_rl:{ip}")
         if val and int(val) >= LOGIN_IP_RATE_LIMIT:
             raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many failed login attempts; please try again shortly")
     except HTTPException:
@@ -59,14 +58,12 @@ def _check_login_rate_limit(request: Request) -> None:
 
 def _record_failed_login_ip(request: Request) -> None:
     ip = request.client.host if request.client else "unknown"
-    settings = get_settings()
     try:
-        r = redis.Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1)
-        key = f"audit360:login_rl:{ip}"
+        r = get_redis_client()
+        key = f"veridox:login_rl:{ip}"
         count = r.incr(key)
         if count == 1:
             r.expire(key, LOGIN_IP_WINDOW_SECONDS)
-        r.close()
     except Exception:
         pass
 
@@ -184,10 +181,11 @@ def refresh_tokens(payload: RefreshRequest, request: Request, db: Session = Depe
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
     if session.revoked_at is not None:
-        # Refresh token reuse detected: revoke entire family
-        family_sessions = db.scalars(select(RefreshSession).where(RefreshSession.family_id == session.family_id, RefreshSession.revoked_at.is_(None))).all()
-        for fs in family_sessions:
-            fs.revoked_at = now
+        # Refresh token reuse detected: revoke entire family in a single SP call
+        db.execute(
+            text("CALL public.sp_revoke_session_family(:family_id, :revoked_at, NULL)"),
+            {"family_id": session.family_id, "revoked_at": now},
+        )
         db.commit()
         record_access_log(db, action="auth.refresh_reuse_detected", status_val="denied", user_id=session.user_id, resource_type="refresh_session", resource_id=str(session.id), request=request)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token already used; session family revoked")
@@ -227,12 +225,13 @@ def logout_all_sessions(
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
     now = datetime.now(timezone.utc)
-    active = db.scalars(select(RefreshSession).where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))).all()
-    for sess in active:
-        sess.revoked_at = now
+    revoked_count = db.execute(
+        text("CALL public.sp_revoke_user_sessions(:user_id, :revoked_at, NULL)"),
+        {"user_id": user.id, "revoked_at": now},
+    ).scalar_one()
     db.commit()
-    record_access_log(db, action="auth.logout_all", status_val="success", user_id=user.id, actor_email=user.email, request=request, details={"revoked_count": len(active)})
-    return {"revoked_count": len(active)}
+    record_access_log(db, action="auth.logout_all", status_val="success", user_id=user.id, actor_email=user.email, request=request, details={"revoked_count": revoked_count})
+    return {"revoked_count": revoked_count}
 
 
 @router.get("/me", response_model=UserOut)

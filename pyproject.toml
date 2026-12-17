@@ -1,5 +1,5 @@
 [project]
-name = "audit360"
+name = "veridox"
 version = "0.1.0"
 description = "Universal audit event and inventory platform foundation"
 requires-python = ">=3.11"

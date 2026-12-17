@@ -27,8 +27,8 @@ def clean_stage9_tables() -> None:
 
 def test_evidence_findings_investigations_alerts_and_versioned_reports() -> None:
     client = TestClient(app)
-    client.post("/api/v1/auth/bootstrap", json={"email": "admin@audit360.internal", "display_name": "Admin", "password": "StrongPass!2026#"})
-    tok = client.post("/api/v1/auth/login", json={"email": "admin@audit360.internal", "password": "StrongPass!2026#"}).json()["access_token"]
+    client.post("/api/v1/auth/bootstrap", json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"})
+    tok = client.post("/api/v1/auth/login", json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"}).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
 
     c = client.post("/api/v1/clients", headers=hdr, json={"client_code": "AM1", "company_name": "Audit Mgmt Corp"}).json()
@@ -38,7 +38,7 @@ def test_evidence_findings_investigations_alerts_and_versioned_reports() -> None
     evid = client.post(
         "/api/v1/evidence",
         headers=hdr,
-        json={"system_id": s["id"], "evidence_type": "snapshot", "title": "Sales Order Config", "source": "snapshot_engine", "storage_ref": "s3://audit360-evidence/s1.json"},
+        json={"system_id": s["id"], "evidence_type": "snapshot", "title": "Sales Order Config", "source": "snapshot_engine", "storage_ref": "s3://veridox-evidence/s1.json"},
     ).json()
     dl = client.get(f"/api/v1/evidence/{evid['id']}/download", headers=hdr)
     assert dl.status_code == 200 and dl.json()["sha256_hash"] == evid["sha256_hash"]

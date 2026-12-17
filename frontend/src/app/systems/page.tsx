@@ -184,44 +184,59 @@ export default function SystemsPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <h1 className="text-2xl font-bold">Connected Systems &amp; Connectors</h1>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Connected Systems &amp; Connectors</h1>
+        <p className="text-xs text-slate-500 mt-1">Register target systems under active engagements and configure their audit connectors.</p>
+      </div>
       {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
       {message && <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</div>}
 
-      <form onSubmit={handleRegisterSystem} className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-        <div className="flex items-center justify-between text-xs text-slate-500">
+      <form onSubmit={handleRegisterSystem} className="vx-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>Showing {availableEngagements.length} engagement(s) without a registered system</span>
           <label className="flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" checked={showAllEngagements} onChange={(e) => setShowAllEngagements(e.target.checked)} />
             <span>Show all engagements</span>
           </label>
         </div>
-        <div className="grid gap-3 sm:grid-cols-5">
-        <select required value={engagementId} onChange={(e) => setEngagementId(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="">Select Engagement</option>
-          {availableEngagements.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.title} ({e.status})
-            </option>
-          ))}
-        </select>
-        <input required placeholder="System Name (e.g. ERPNext-Prod)" value={name} onChange={(e) => setName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <select value={systemType} onChange={(e) => setSystemType(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="erp">ERP</option>
-          <option value="database">Database</option>
-          <option value="crm">CRM</option>
-          <option value="custom_application">Custom Application</option>
-          <option value="api_platform">API Platform</option>
-          <option value="server">Server</option>
-        </select>
-        <select value={hostingModel} onChange={(e) => setHostingModel(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="cloud">Cloud</option>
-          <option value="on_premises">On-Premises</option>
-          <option value="hybrid">Hybrid</option>
-          <option value="private_cloud">Private Cloud</option>
-        </select>
-        <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end">
+        <div>
+          <label htmlFor="sys-eng" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Engagement</label>
+          <select id="sys-eng" required value={engagementId} onChange={(e) => setEngagementId(e.target.value)} className="vx-input">
+            <option value="">Select Engagement</option>
+            {availableEngagements.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.title} ({e.status})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="sys-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">System Name</label>
+          <input id="sys-name" required placeholder="e.g. ERPNext-Prod" value={name} onChange={(e) => setName(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="sys-type" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">System Type</label>
+          <select id="sys-type" value={systemType} onChange={(e) => setSystemType(e.target.value)} className="vx-input">
+            <option value="erp">ERP</option>
+            <option value="database">Database</option>
+            <option value="crm">CRM</option>
+            <option value="custom_application">Custom Application</option>
+            <option value="api_platform">API Platform</option>
+            <option value="server">Server</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="sys-host" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Hosting Model</label>
+          <select id="sys-host" value={hostingModel} onChange={(e) => setHostingModel(e.target.value)} className="vx-input">
+            <option value="cloud">Cloud</option>
+            <option value="on_premises">On-Premises</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="private_cloud">Private Cloud</option>
+          </select>
+        </div>
+        <button type="submit" className="vx-btn-primary h-[38px]">
           Register System
         </button>
         </div>
@@ -243,7 +258,7 @@ export default function SystemsPage() {
             {sortedSystems.slice(page * pageSize, (page + 1) * pageSize).map((s) => (
               <tr key={s.id} className="border-b border-slate-100 dark:border-slate-800/60">
                 <td className="px-4 py-3 font-medium">
-                  <Link href={`/systems/${s.id}`} className="text-indigo-400 hover:underline">
+                  <Link href={`/systems/${s.id}`} className="text-indigo-600 dark:text-indigo-400 hover:underline">
                     {s.name}
                   </Link>
                 </td>
@@ -251,17 +266,17 @@ export default function SystemsPage() {
                 <td className="px-4 py-3 uppercase text-xs">{s.system_type}</td>
                 <td className="px-4 py-3 capitalize">{s.hosting_model}</td>
                 <td className="px-4 py-3 capitalize">{s.status}</td>
-                <td className="px-4 py-3 flex gap-2">
+                <td className="px-4 py-3 flex items-center gap-2">
                   <Link
                     href={`/systems/${s.id}`}
-                    className="rounded border border-indigo-500/40 px-2.5 py-1 text-xs text-indigo-400 hover:bg-indigo-500/10"
+                    className="vx-btn-accent-outline"
                   >
                     Open Audit
                   </Link>
                   <button
                     type="button"
                     onClick={() => void deleteSystem(s.id, s.name)}
-                    className="rounded border border-red-400/50 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/10"
+                    className="vx-btn-danger-outline"
                   >
                     Delete
                   </button>
@@ -273,37 +288,52 @@ export default function SystemsPage() {
       </div>
 
       <h2 className="text-lg font-semibold pt-2">Configure Connector</h2>
-      <form onSubmit={handleAddConnector} className="space-y-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-        <div className="flex items-center justify-between text-xs text-slate-500">
+      <form onSubmit={handleAddConnector} className="vx-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>Showing {availableSystems.length} system(s) without a connector</span>
           <label className="flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" checked={showAllSystems} onChange={(e) => setShowAllSystems(e.target.checked)} />
             <span>Show all systems</span>
           </label>
         </div>
-        <div className="grid gap-3 sm:grid-cols-6">
-        <select required value={connSystemId} onChange={(e) => setConnSystemId(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="">Select System</option>
-          {availableSystems.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <select value={connType} onChange={(e) => setConnType(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option value="frappe">Frappe / ERPNext</option>
-          <option value="mariadb">MariaDB</option>
-          <option value="mysql">MySQL</option>
-          <option value="postgresql">PostgreSQL</option>
-          <option value="rest_api">Generic REST API</option>
-          <option value="zoho_bigin">Zoho Bigin</option>
-          <option value="zoho_crm">Zoho CRM</option>
-          <option value="sap">SAP</option>
-        </select>
-        <input required placeholder="Connector Name" value={connName} onChange={(e) => setConnName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <input placeholder="Target URL / Host" value={connUrl} onChange={(e) => setConnUrl(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <input type="password" placeholder="API Secret / Token" value={connSecret} onChange={(e) => setConnSecret(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end">
+        <div>
+          <label htmlFor="conn-sys" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">System</label>
+          <select id="conn-sys" required value={connSystemId} onChange={(e) => setConnSystemId(e.target.value)} className="vx-input">
+            <option value="">Select System</option>
+            {availableSystems.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="conn-type" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Connector Type</label>
+          <select id="conn-type" value={connType} onChange={(e) => setConnType(e.target.value)} className="vx-input">
+            <option value="frappe">Frappe / ERPNext</option>
+            <option value="mariadb">MariaDB</option>
+            <option value="mysql">MySQL</option>
+            <option value="postgresql">PostgreSQL</option>
+            <option value="rest_api">Generic REST API</option>
+            <option value="zoho_bigin">Zoho Bigin</option>
+            <option value="zoho_crm">Zoho CRM</option>
+            <option value="sap">SAP</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="conn-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Connector Name</label>
+          <input id="conn-name" required placeholder="e.g. Prod Frappe Sync" value={connName} onChange={(e) => setConnName(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="conn-url" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Target URL / Host</label>
+          <input id="conn-url" placeholder="https://erp.example.com" value={connUrl} onChange={(e) => setConnUrl(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="conn-secret" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">API Secret / Token</label>
+          <input id="conn-secret" type="password" placeholder="key:secret or token" value={connSecret} onChange={(e) => setConnSecret(e.target.value)} className="vx-input" />
+        </div>
+        <button type="submit" className="vx-btn-primary h-[38px]">
           Add Connector
         </button>
         </div>

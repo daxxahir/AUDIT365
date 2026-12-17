@@ -4,7 +4,7 @@ import uuid
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.logging import request_id_ctx
@@ -138,21 +138,30 @@ def seed_rbac(db: Session) -> None:
             if perm.id not in current_rp:
                 db.add(RolePermission(role_id=role.id, permission_id=perm.id))
     db.commit()
+    db.info.pop("_rbac_cache", None)
 
 
 def get_user_roles_and_permissions(db: Session, user_id: uuid.UUID) -> tuple[list[str], set[str]]:
-    rows = db.scalars(
-        select(UserRole)
-        .where(UserRole.user_id == user_id)
-        .options(selectinload(UserRole.role).selectinload(Role.role_permissions).selectinload(RolePermission.permission))
+    cache: dict[uuid.UUID, tuple[list[str], set[str]]] = db.info.setdefault("_rbac_cache", {})
+    if user_id in cache:
+        roles, perms = cache[user_id]
+        return list(roles), set(perms)
+
+    rows = db.execute(
+        text("SELECT role_name, permission_code FROM public.fn_get_user_roles_permissions(:user_id)"),
+        {"user_id": user_id},
     ).all()
     role_names: list[str] = []
+    seen_roles: set[str] = set()
     perms: set[str] = set()
-    for ur in rows:
-        role_names.append(ur.role.name)
-        for rp in ur.role.role_permissions:
-            perms.add(rp.permission.code)
-    return role_names, perms
+    for role_name, perm_code in rows:
+        if role_name and role_name not in seen_roles:
+            seen_roles.add(role_name)
+            role_names.append(role_name)
+        if perm_code:
+            perms.add(perm_code)
+    cache[user_id] = (role_names, perms)
+    return list(role_names), set(perms)
 
 
 def record_access_log(

@@ -28,11 +28,11 @@ def clean_stage6_tables() -> None:
 def _setup_sys(client: TestClient) -> tuple[dict[str, str], str]:
     client.post(
         "/api/v1/auth/bootstrap",
-        json={"email": "admin@audit360.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
+        json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
     )
     tok = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@audit360.internal", "password": "StrongPass!2026#"},
+        json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"},
     ).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
     c = client.post("/api/v1/clients", headers=hdr, json={"client_code": "CFG1", "company_name": "Config Corp"}).json()

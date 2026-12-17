@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
-import { apiFetch, type UserProfile } from "@/services/api";
+import { apiFetch, fetchCurrentUser, type UserProfile } from "@/services/api";
 
 function getUserSortValue(u: UserProfile, key: "display_name" | "email" | "status" | "roles") {
   if (key === "roles") return u.roles.join(", ");
@@ -12,6 +12,7 @@ function getUserSortValue(u: UserProfile, key: "display_name" | "email" | "statu
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -26,7 +27,12 @@ export default function AdminUsersPage() {
   async function load() {
     setError(null);
     try {
-      setUsers(await apiFetch<UserProfile[]>("/users"));
+      const [list, me] = await Promise.all([
+        apiFetch<UserProfile[]>("/users"),
+        fetchCurrentUser().catch(() => null),
+      ]);
+      setUsers(list);
+      if (me) setCurrentUserId(me.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load users");
     }
@@ -70,24 +76,39 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <h1 className="text-2xl font-bold">Internal Users</h1>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Internal Users</h1>
+        <p className="text-xs text-slate-500 mt-1">Manage internal auditor accounts and RBAC role assignments.</p>
+      </div>
       {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
 
-      <form onSubmit={handleCreate} className="grid gap-3 sm:grid-cols-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-        <input type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <input type="text" required placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <input type="password" required minLength={12} placeholder="Temp password (12+)" value={password} onChange={(e) => setPassword(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-        <select value={roleName} onChange={(e) => setRoleName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-          <option>Super Admin</option>
-          <option>Audit Manager</option>
-          <option>Senior Auditor</option>
-          <option>Auditor</option>
-          <option>Reviewer</option>
-          <option>Viewer</option>
-          <option>Security Admin</option>
-        </select>
-        <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+      <form onSubmit={handleCreate} className="vx-card grid gap-3 sm:grid-cols-2 lg:grid-cols-5 p-4 items-end">
+        <div>
+          <label htmlFor="user-email" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Email</label>
+          <input id="user-email" type="email" required placeholder="auditor@veridox.internal" value={email} onChange={(e) => setEmail(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="user-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Display Name</label>
+          <input id="user-name" type="text" required placeholder="Full Name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="user-pw" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Temp Password (12+)</label>
+          <input id="user-pw" type="password" required minLength={12} placeholder="Strong password" value={password} onChange={(e) => setPassword(e.target.value)} className="vx-input" />
+        </div>
+        <div>
+          <label htmlFor="user-role" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Role</label>
+          <select id="user-role" value={roleName} onChange={(e) => setRoleName(e.target.value)} className="vx-input">
+            <option>Super Admin</option>
+            <option>Audit Manager</option>
+            <option>Senior Auditor</option>
+            <option>Auditor</option>
+            <option>Reviewer</option>
+            <option>Viewer</option>
+            <option>Security Admin</option>
+          </select>
+        </div>
+        <button type="submit" className="vx-btn-primary h-[38px]">
           Create User
         </button>
       </form>
@@ -112,13 +133,17 @@ export default function AdminUsersPage() {
                 <td className="px-4 py-3 capitalize">{u.status}</td>
                 <td className="px-4 py-3">{u.roles.join(", ")}</td>
                 <td className="px-4 py-3">
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(u.id, u.email)}
-                    className="rounded border border-red-400/50 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/10"
-                  >
-                    Delete
-                  </button>
+                  {currentUserId === u.id ? (
+                    <span className="text-xs text-slate-400 italic">Current session</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(u.id, u.email)}
+                      className="vx-btn-danger-outline"
+                    >
+                      Delete
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}

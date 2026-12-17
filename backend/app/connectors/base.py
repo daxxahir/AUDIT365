@@ -5,7 +5,7 @@ from typing import Any
 
 
 class BaseConnector(ABC):
-    """Contract that all AUDIT360 monitoring connectors must implement."""
+    """Contract that all VERIDOX monitoring connectors must implement."""
 
     connector_type: str = "base"
 

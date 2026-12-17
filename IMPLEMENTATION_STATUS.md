@@ -1,6 +1,6 @@
-# AUDIT360 Implementation Status
+# VERIDOX Implementation Status
 
-Updated: 2026-12-14
+Updated: 2026-12-16
 
 All 12 stages have been implemented in the modular monolith (`backend/`), frontend (`frontend/`), SDKs (`sdk/`), and deployment configs (`deployment/`, `docker-compose.yml`), and verified against PostgreSQL 16 and Redis 7 (WSL2 `Ubuntu-24.04`).
 
@@ -22,3 +22,8 @@ All 12 stages have been implemented in the modular monolith (`backend/`), fronte
 ## Known Host / External Limitations
 - Local Windows 11 Home (7.7 GB RAM) does not have a working Docker Desktop daemon; production deployment targets a Windows Server Hyper-V Ubuntu 24.04 VM or Linux container host (`docs/deployment/windows-production.md`).
 - Live external Frappe/MariaDB/Zoho/SAP instances were not connected during automated tests; connector contracts, SSRF guards, normalization, and event pipelines were verified synthetically.
+
+## Architecture & UI Updates (2026-12-16)
+- Added full architecture, database/ER diagram, security, deployment, connector, event engine, and testing documentation under `docs/`.
+- Added modular worker queues, Beat schedules, and integrity verification task (`backend/app/workers/`), WebSocket `ConnectionManager` (`backend/app/websocket/manager.py`), core constants (`backend/app/core/constants.py`), and shared frontend types/constants (`frontend/src/types/audit.ts`, `frontend/src/constants/categories.ts`).
+- Added client-wise clickable dashboard (`frontend/src/app/page.tsx`, `frontend/src/components/AuditCharts.tsx`), sticky sidebar/navbar with bottom-left account popover (`frontend/src/layouts/AppShell.tsx`), and Cypraon color coordination with light-mode contrast fixes.

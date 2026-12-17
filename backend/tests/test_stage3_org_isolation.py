@@ -25,11 +25,11 @@ def clean_stage3_tables() -> None:
 def _setup_admin(client: TestClient) -> str:
     client.post(
         "/api/v1/auth/bootstrap",
-        json={"email": "admin@audit360.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
+        json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
     )
     res = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@audit360.internal", "password": "StrongPass!2026#"},
+        json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"},
     )
     return res.json()["access_token"]
 
@@ -48,7 +48,7 @@ def test_authorization_approval_and_engagement_lifecycle() -> None:
             "title": "Alpha 2026 Auth",
             "authorized_by_name": "CFO Alpha",
             "document_hash": "a" * 64,
-            "storage_ref": "s3://audit360-evidence/auth/alpha.pdf",
+            "storage_ref": "s3://veridox-evidence/auth/alpha.pdf",
         },
     ).json()
     # Uploading must not auto-approve
@@ -85,7 +85,7 @@ def test_cross_client_and_cross_engagement_isolation() -> None:
         "/api/v1/users",
         headers=admin_hdr,
         json={
-            "email": "auditor_a@audit360.internal",
+            "email": "auditor_a@veridox.internal",
             "display_name": "Auditor A",
             "password": "AuditorPass!2026#",
             "role_names": ["Auditor"],
@@ -121,7 +121,7 @@ def test_cross_client_and_cross_engagement_isolation() -> None:
     # Login as Auditor A
     aud_token = client.post(
         "/api/v1/auth/login",
-        json={"email": "auditor_a@audit360.internal", "password": "AuditorPass!2026#"},
+        json={"email": "auditor_a@veridox.internal", "password": "AuditorPass!2026#"},
     ).json()["access_token"]
     aud_hdr = {"Authorization": f"Bearer {aud_token}"}
 

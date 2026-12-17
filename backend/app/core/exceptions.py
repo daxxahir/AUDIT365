@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import request_id_ctx
 
-logger = logging.getLogger("audit360.exceptions")
+logger = logging.getLogger("veridox.exceptions")
 
 
 def register_exception_handlers(app: FastAPI) -> None:

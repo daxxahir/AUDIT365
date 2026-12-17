@@ -33,11 +33,11 @@ def test_mariadb_schema_snapshot_dml_ddl_and_binlog_gap() -> None:
     client = TestClient(app)
     client.post(
         "/api/v1/auth/bootstrap",
-        json={"email": "admin@audit360.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
+        json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
     )
     tok = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@audit360.internal", "password": "StrongPass!2026#"},
+        json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"},
     ).json()["access_token"]
     hdr = {"Authorization": f"Bearer {tok}"}
 

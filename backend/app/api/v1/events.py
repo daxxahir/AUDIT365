@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -166,26 +166,28 @@ def upsert_coverage(
     db: Session = Depends(get_db),
 ) -> dict:
     system = assert_system_access(db, user, payload.system_id)
-    cov = db.scalar(
-        select(MonitoringCoverage).where(
-            MonitoringCoverage.system_id == payload.system_id,
-            MonitoringCoverage.capability_key == payload.capability_key,
-        )
-    )
-    if not cov:
-        cov = MonitoringCoverage(
-            client_id=system.client_id,
-            engagement_id=system.engagement_id,
-            **payload.model_dump(),
-        )
-        db.add(cov)
-    else:
-        for k, v in payload.model_dump().items():
-            setattr(cov, k, v)
-        cov.updated_at = datetime.now(timezone.utc)
+    row = db.execute(
+        text(
+            "SELECT id, capability_key, state FROM public.fn_upsert_monitoring_coverage("
+            ":client_id, :engagement_id, :system_id, :capability_key, :state, "
+            ":supported, :authorized, :configured, :active, :verified, :gap_reason)"
+        ),
+        {
+            "client_id": system.client_id,
+            "engagement_id": system.engagement_id,
+            "system_id": payload.system_id,
+            "capability_key": payload.capability_key,
+            "state": payload.state,
+            "supported": payload.supported,
+            "authorized": payload.authorized,
+            "configured": payload.configured,
+            "active": payload.active,
+            "verified": payload.verified,
+            "gap_reason": payload.gap_reason,
+        },
+    ).one()
     db.commit()
-    db.refresh(cov)
-    return {"id": str(cov.id), "capability_key": cov.capability_key, "state": cov.state}
+    return {"id": str(row.id), "capability_key": row.capability_key, "state": row.state}
 
 
 @router.get("/coverage/{system_id}")

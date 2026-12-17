@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -127,15 +127,22 @@ def get_coverage_summary(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     assert_system_access(db, user, system_id)
-    caps = db.scalars(select(MonitoringCoverage).where(MonitoringCoverage.system_id == system_id)).all()
-    ev_count = db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.system_id == system_id)) or 0
-    verified_count = sum(1 for c in caps if c.verified)
+    row = db.execute(
+        text(
+            "SELECT total_capabilities, verified_capabilities, event_count "
+            "FROM public.fn_get_system_coverage_summary(:system_id)"
+        ),
+        {"system_id": system_id},
+    ).one()
+    total_caps = int(row.total_capabilities)
+    verified_count = int(row.verified_capabilities)
+    ev_count = int(row.event_count)
     return {
         "system_id": str(system_id),
-        "total_capabilities": len(caps),
+        "total_capabilities": total_caps,
         "verified_capabilities": verified_count,
         "event_count": ev_count,
-        "overall_state": "verified" if caps and verified_count == len(caps) and ev_count > 0 else "partially_covered" if caps else "not_configured",
+        "overall_state": "verified" if total_caps and verified_count == total_caps and ev_count > 0 else "partially_covered" if total_caps else "not_configured",
     }
 
 
@@ -259,17 +266,24 @@ def scan_anomalies(
             sensitive_changes,
         ))
 
-    created: list[dict[str, Any]] = []
-    for rule_code, score, risk_level, explanation, matched_events in findings:
-        rel_ids = [str(e.id) for e in matched_events]
-        existing = db.scalar(
+    rule_codes = [f[0] for f in findings]
+    existing_by_rule: dict[str, AnomalyDetection] = {}
+    if rule_codes:
+        existing_rows = db.scalars(
             select(AnomalyDetection)
             .where(
                 AnomalyDetection.system_id == system.id,
-                AnomalyDetection.rule_code == rule_code,
+                AnomalyDetection.rule_code.in_(rule_codes),
             )
             .order_by(AnomalyDetection.created_at.desc())
-        )
+        ).all()
+        for row in existing_rows:
+            existing_by_rule.setdefault(row.rule_code, row)
+
+    touched: list[AnomalyDetection] = []
+    for rule_code, score, risk_level, explanation, matched_events in findings:
+        rel_ids = [str(e.id) for e in matched_events]
+        existing = existing_by_rule.get(rule_code)
         if existing:
             prev_ids = set(existing.related_event_ids or [])
             has_new_events = not set(rel_ids).issubset(prev_ids)
@@ -281,9 +295,7 @@ def scan_anomalies(
             existing.related_event_ids = rel_ids
             if existing.feedback_status == "resolved" and has_new_events:
                 existing.feedback_status = "unreviewed"
-            db.commit()
-            db.refresh(existing)
-            created.append(_serialize_anomaly(existing))
+            touched.append(existing)
         else:
             det = AnomalyDetection(
                 client_id=system.client_id,
@@ -296,8 +308,12 @@ def scan_anomalies(
                 related_event_ids=rel_ids,
             )
             db.add(det)
-            db.commit()
+            touched.append(det)
+
+    if touched:
+        db.commit()
+        for det in touched:
             db.refresh(det)
-            created.append(_serialize_anomaly(det))
+    created = [_serialize_anomaly(det) for det in touched]
 
     return {"anomalies_detected": len(created), "anomalies": created}

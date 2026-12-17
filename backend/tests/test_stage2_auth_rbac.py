@@ -17,7 +17,7 @@ def clean_identity_tables() -> None:
         conn.execute(text("TRUNCATE TABLE audit_access_logs, refresh_sessions, user_roles, role_permissions, permissions, roles, internal_users RESTART IDENTITY CASCADE"))
 
 
-def _bootstrap_and_login(client: TestClient, email: str = "admin@audit360.internal", password: str = "StrongPass!2026#") -> tuple[str, str]:
+def _bootstrap_and_login(client: TestClient, email: str = "admin@veridox.internal", password: str = "StrongPass!2026#") -> tuple[str, str]:
     resp = client.post(
         "/api/v1/auth/bootstrap",
         json={"email": email, "display_name": "Root Admin", "password": password},
@@ -34,7 +34,7 @@ def test_bootstrap_only_once_and_login() -> None:
     access, _ = _bootstrap_and_login(client)
     second = client.post(
         "/api/v1/auth/bootstrap",
-        json={"email": "other@audit360.internal", "display_name": "Other", "password": "StrongPass!2026#"},
+        json={"email": "other@veridox.internal", "display_name": "Other", "password": "StrongPass!2026#"},
     )
     assert second.status_code == 409
 
@@ -65,10 +65,10 @@ def test_account_lockout_after_failed_attempts() -> None:
     client = TestClient(app)
     _bootstrap_and_login(client)
     for _ in range(5):
-        r = client.post("/api/v1/auth/login", json={"email": "admin@audit360.internal", "password": "WrongPassword123"})
+        r = client.post("/api/v1/auth/login", json={"email": "admin@veridox.internal", "password": "WrongPassword123"})
         assert r.status_code == 401
 
-    locked = client.post("/api/v1/auth/login", json={"email": "admin@audit360.internal", "password": "StrongPass!2026#"})
+    locked = client.post("/api/v1/auth/login", json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"})
     assert locked.status_code == 423
 
 
@@ -81,7 +81,7 @@ def test_rbac_permission_enforcement_and_access_logs() -> None:
         "/api/v1/users",
         headers={"Authorization": f"Bearer {admin_access}"},
         json={
-            "email": "auditor@audit360.internal",
+            "email": "auditor@veridox.internal",
             "display_name": "Jane Auditor",
             "password": "AuditorPass!2026#",
             "role_names": ["Auditor"],
@@ -91,7 +91,7 @@ def test_rbac_permission_enforcement_and_access_logs() -> None:
 
     auditor_login = client.post(
         "/api/v1/auth/login",
-        json={"email": "auditor@audit360.internal", "password": "AuditorPass!2026#"},
+        json={"email": "auditor@veridox.internal", "password": "AuditorPass!2026#"},
     )
     assert auditor_login.status_code == 200
     auditor_access = auditor_login.json()["access_token"]
@@ -101,7 +101,7 @@ def test_rbac_permission_enforcement_and_access_logs() -> None:
         "/api/v1/users",
         headers={"Authorization": f"Bearer {auditor_access}"},
         json={
-            "email": "x@audit360.internal",
+            "email": "x@veridox.internal",
             "display_name": "X",
             "password": "StrongPass!2026#",
             "role_names": ["Viewer"],
@@ -139,7 +139,7 @@ def test_session_revocation_and_password_change() -> None:
     # New password works
     relogin = client.post(
         "/api/v1/auth/login",
-        json={"email": "admin@audit360.internal", "password": "NewStrongPass!2026#"},
+        json={"email": "admin@veridox.internal", "password": "NewStrongPass!2026#"},
     )
     assert relogin.status_code == 200
 
@@ -148,7 +148,7 @@ def test_password_strength_security_headers_and_logout_all() -> None:
     client = TestClient(app)
     weak = client.post(
         "/api/v1/auth/bootstrap",
-        json={"email": "admin@audit360.internal", "display_name": "Admin", "password": "weakpasswordonly"},
+        json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "weakpasswordonly"},
     )
     assert weak.status_code == 422
 

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { CategoryDonutChart, HorizontalBarChart, type ChartDatum } from "@/components/AuditCharts";
 import { apiFetch, fetchPlatformHealth, getStoredTokens, type HealthResponse } from "@/services/api";
+import { formatAuditValue } from "@/utils/format";
 
 interface ClientItem {
   id: string;
@@ -129,10 +130,7 @@ function getFieldKey(ev: AuditEventItem): string {
 }
 
 function formatCompactValue(val: unknown): string {
-  if (val === null || val === undefined) return "—";
-  if (typeof val === "string") return val.length > 40 ? `${val.slice(0, 40)}…` : val;
-  const raw = JSON.stringify(val);
-  return raw.length > 40 ? `${raw.slice(0, 40)}…` : raw;
+  return formatAuditValue(val, 40);
 }
 
 export default function DashboardPage() {
@@ -186,8 +184,8 @@ export default function DashboardPage() {
     const onAuthChange = () => {
       void loadDashboard();
     };
-    window.addEventListener("audit360-auth-changed", onAuthChange);
-    return () => window.removeEventListener("audit360-auth-changed", onAuthChange);
+    window.addEventListener("veridox-auth-changed", onAuthChange);
+    return () => window.removeEventListener("veridox-auth-changed", onAuthChange);
   }, [loadDashboard]);
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
@@ -390,7 +388,7 @@ export default function DashboardPage() {
           <div>
             <h2 className="text-base font-semibold">Sign in to view Client Audit Analytics</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Sign in with your AUDIT360 account to explore client-wise audit log counts, category breakdowns, and form field graphs.
+              Sign in with your VERIDOX account to explore client-wise audit log counts, category breakdowns, and form field graphs.
             </p>
           </div>
           <Link
@@ -559,71 +557,75 @@ export default function DashboardPage() {
                 No audit logs match the selected filters.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto w-full">
                 <table className="w-full text-xs text-left">
-                  <thead className="border-b border-slate-200 dark:border-slate-800 uppercase text-slate-500">
+                  <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 uppercase text-slate-500">
                     <tr>
-                      <th className="px-4 py-3">Client</th>
-                      <th className="px-4 py-3">Category</th>
-                      <th className="px-4 py-3">Form Field</th>
-                      <th className="px-4 py-3">Component / Record</th>
-                      <th className="px-4 py-3">Change (Old → New)</th>
-                      <th className="px-4 py-3">Actor</th>
-                      <th className="px-4 py-3">When</th>
+                      <th className="px-4 py-3 whitespace-nowrap">Client</th>
+                      <th className="px-4 py-3 whitespace-nowrap">Category</th>
+                      <th className="px-4 py-3 whitespace-nowrap">Form Field</th>
+                      <th className="px-4 py-3 whitespace-nowrap">Component / Record</th>
+                      <th className="px-4 py-3 whitespace-nowrap">Change (Old → New)</th>
+                      <th className="px-4 py-3 whitespace-nowrap">Actor</th>
+                      <th className="px-4 py-3 whitespace-nowrap">When</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredEvents.slice(0, 25).map((ev) => {
                       const client = clientMap.get(ev.client_id);
                       const sys = systemMap.get(ev.system_id);
+                      const oldText = formatCompactValue(ev.old_value);
+                      const newText = formatCompactValue(ev.new_value);
+                      const actorText = ev.actor_name || ev.actor_id || "—";
                       return (
                         <tr
                           key={ev.id}
-                          className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                          className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                         >
-                          <td className="px-4 py-2.5 font-medium">
+                          <td className="px-4 py-2.5 font-medium max-w-[140px] truncate">
                             {client ? (
-                              <Link href={`/clients/${client.id}`} className="text-indigo-500 hover:underline">
+                              <Link href={`/clients/${client.id}`} className="text-indigo-600 dark:text-indigo-400 hover:underline" title={client.company_name}>
                                 {client.company_name}
                               </Link>
                             ) : (
                               ev.client_id.slice(0, 8)
                             )}
                           </td>
-                          <td className="px-4 py-2.5">
-                            <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium bg-slate-100 dark:bg-slate-800">
+                          <td className="px-4 py-2.5 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
                               <span
-                                className="h-2 w-2 rounded-full"
+                                className="h-2 w-2 rounded-full shrink-0"
                                 style={{ backgroundColor: PLATFORM_CATEGORY_COLORS[ev.platformCategory] }}
                               />
                               {ev.platformCategory}
                             </span>
-                            <div className="text-[11px] text-slate-400 mt-0.5">{ev.event_category}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{ev.event_category}</div>
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-[11px]">
+                          <td className="px-4 py-2.5 font-mono text-[11px] max-w-[150px] truncate">
                             <button
                               type="button"
                               onClick={() =>
                                 setSelectedField(selectedField === ev.fieldKey ? null : ev.fieldKey)
                               }
-                              className="text-indigo-500 hover:underline text-left"
+                              title={ev.fieldKey}
+                              className="text-indigo-600 dark:text-indigo-400 hover:underline text-left truncate max-w-full"
                             >
                               {ev.fieldKey}
                             </button>
                           </td>
-                          <td className="px-4 py-2.5">
-                            <div>{ev.component_name || sys?.name || "—"}</div>
+                          <td className="px-4 py-2.5 max-w-[160px]">
+                            <div className="truncate" title={ev.component_name || sys?.name || "—"}>{ev.component_name || sys?.name || "—"}</div>
                             {ev.record_id && (
-                              <div className="text-[11px] text-slate-400 font-mono">{ev.record_id}</div>
+                              <div className="text-[11px] text-slate-500 font-mono truncate" title={ev.record_id}>{ev.record_id}</div>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-[11px]">
-                            <span className="text-slate-400">{formatCompactValue(ev.old_value)}</span>
-                            <span className="mx-1 text-slate-500">→</span>
-                            <span className="text-emerald-500">{formatCompactValue(ev.new_value)}</span>
+                          <td className="px-4 py-2.5 font-mono text-[11px] max-w-[220px] truncate" title={`${oldText} → ${newText}`}>
+                            <span className="text-slate-500">{oldText}</span>
+                            <span className="mx-1 text-slate-400">→</span>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">{newText}</span>
                           </td>
-                          <td className="px-4 py-2.5">{ev.actor_name || ev.actor_id || "—"}</td>
-                          <td className="px-4 py-2.5 text-slate-400 whitespace-nowrap">
+                          <td className="px-4 py-2.5 max-w-[150px] truncate" title={actorText}>{actorText}</td>
+                          <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap tabular-nums">
                             {new Date(ev.occurred_at || ev.observed_at).toLocaleString()}
                           </td>
                         </tr>

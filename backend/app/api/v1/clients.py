@@ -120,25 +120,6 @@ def get_client(
     )
 
 
-@router.delete("/{client_id}")
-def delete_client(
-    client_id: uuid.UUID,
-    request: Request,
-    user: InternalUser = Depends(require_permission("clients.delete")),
-    db: Session = Depends(get_db),
-) -> dict[str, bool]:
-    client = db.get(Client, client_id)
-    if not client:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
-    assert_client_access(db, user, client_id)
-    if db.scalar(select(LegalHold.id).where(LegalHold.client_id == client_id, LegalHold.active.is_(True))):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot delete client under active legal hold")
-    db.delete(client)
-    db.commit()
-    record_access_log(db, action="clients.delete", status_val="success", user_id=user.id, actor_email=user.email, resource_type="client", resource_id=str(client_id), request=request)
-    return {"deleted": True}
-
-
 @router.post("/{client_id}/contacts", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
 def add_contact(
     client_id: uuid.UUID,
