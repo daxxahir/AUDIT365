@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -23,7 +23,12 @@ from app.models.audit_management import (
 )
 from app.models.identity import InternalUser
 from app.permissions.dependencies import record_access_log, require_permission
-from app.permissions.isolation import assert_engagement_access, assert_system_access
+from app.permissions.isolation import (
+    assert_engagement_access,
+    assert_system_access,
+    get_assigned_engagement_ids,
+    is_global_org_role,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["audit-management"])
 
@@ -81,6 +86,43 @@ class ReportCreateRequest(BaseModel):
     content: dict[str, Any] = Field(default_factory=dict)
 
 
+@router.get("/evidence")
+def list_evidence(
+    system_id: uuid.UUID | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    user: InternalUser = Depends(require_permission("evidence.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = select(EvidenceFile)
+    if system_id:
+        assert_system_access(db, user, system_id)
+        stmt = stmt.where(EvidenceFile.system_id == system_id)
+    elif not is_global_org_role(db, user):
+        eng_ids = get_assigned_engagement_ids(db, user.id)
+        if not eng_ids:
+            return []
+        stmt = stmt.where(EvidenceFile.engagement_id.in_(eng_ids))
+    rows = db.scalars(stmt.order_by(EvidenceFile.collected_at.desc()).limit(limit)).all()
+    return [
+        {
+            "id": str(ev.id),
+            "client_id": str(ev.client_id),
+            "engagement_id": str(ev.engagement_id),
+            "system_id": str(ev.system_id),
+            "evidence_type": ev.evidence_type,
+            "title": ev.title,
+            "source": ev.source,
+            "storage_ref": ev.storage_ref,
+            "sha256_hash": ev.sha256_hash,
+            "encryption_algorithm": ev.encryption_algorithm,
+            "verification_status": ev.verification_status,
+            "legal_hold": ev.legal_hold,
+            "collected_at": ev.collected_at.isoformat(),
+        }
+        for ev in rows
+    ]
+
+
 @router.post("/evidence", status_code=status.HTTP_201_CREATED)
 def create_evidence(
     payload: EvidenceCreateRequest,
@@ -120,6 +162,95 @@ def download_evidence_metadata(
     assert_system_access(db, user, ev.system_id)
     record_access_log(db, action="evidence.download", status_val="success", user_id=user.id, actor_email=user.email, resource_type="evidence_file", resource_id=str(ev.id), request=request)
     return {"id": str(ev.id), "storage_ref": ev.storage_ref, "sha256_hash": ev.sha256_hash, "encryption_algorithm": ev.encryption_algorithm}
+
+
+@router.get("/findings")
+def list_findings(
+    system_id: uuid.UUID | None = None,
+    status_filter: str | None = Query(default=None, alias="status"),
+    severity: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    user: InternalUser = Depends(require_permission("findings.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = select(AuditFinding)
+    if system_id:
+        assert_system_access(db, user, system_id)
+        stmt = stmt.where(AuditFinding.system_id == system_id)
+    elif not is_global_org_role(db, user):
+        eng_ids = get_assigned_engagement_ids(db, user.id)
+        if not eng_ids:
+            return []
+        stmt = stmt.where(AuditFinding.engagement_id.in_(eng_ids))
+    if status_filter:
+        stmt = stmt.where(AuditFinding.status == status_filter)
+    if severity:
+        stmt = stmt.where(AuditFinding.severity == severity)
+    rows = db.scalars(stmt.order_by(AuditFinding.created_at.desc()).limit(limit)).all()
+    return [
+        {
+            "id": str(f.id),
+            "client_id": str(f.client_id),
+            "engagement_id": str(f.engagement_id),
+            "system_id": str(f.system_id),
+            "title": f.title,
+            "description": f.description,
+            "category": f.category,
+            "severity": f.severity,
+            "confidence": f.confidence,
+            "status": f.status,
+            "root_cause": f.root_cause,
+            "recommendation": f.recommendation,
+            "related_event_ids": f.related_event_ids,
+            "created_at": f.created_at.isoformat(),
+            "updated_at": f.updated_at.isoformat(),
+        }
+        for f in rows
+    ]
+
+
+@router.get("/findings/{finding_id}")
+def get_finding_detail(
+    finding_id: uuid.UUID,
+    user: InternalUser = Depends(require_permission("findings.read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    f = db.get(AuditFinding, finding_id)
+    if not f:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Finding not found")
+    assert_system_access(db, user, f.system_id)
+    history = db.scalars(
+        select(FindingStatusHistory)
+        .where(FindingStatusHistory.finding_id == f.id)
+        .order_by(FindingStatusHistory.changed_at.asc())
+    ).all()
+    return {
+        "id": str(f.id),
+        "client_id": str(f.client_id),
+        "engagement_id": str(f.engagement_id),
+        "system_id": str(f.system_id),
+        "title": f.title,
+        "description": f.description,
+        "category": f.category,
+        "severity": f.severity,
+        "confidence": f.confidence,
+        "status": f.status,
+        "root_cause": f.root_cause,
+        "recommendation": f.recommendation,
+        "related_event_ids": f.related_event_ids,
+        "created_at": f.created_at.isoformat(),
+        "updated_at": f.updated_at.isoformat(),
+        "history": [
+            {
+                "id": str(h.id),
+                "from_status": h.from_status,
+                "to_status": h.to_status,
+                "note": h.note,
+                "changed_at": h.changed_at.isoformat(),
+            }
+            for h in history
+        ],
+    }
 
 
 @router.post("/findings", status_code=status.HTTP_201_CREATED)
@@ -170,6 +301,67 @@ def update_finding_status(
     return {"id": str(finding.id), "from_status": prev, "to_status": finding.status}
 
 
+class InvestigationUpdateRequest(BaseModel):
+    status: str | None = Field(default=None, pattern="^(open|in_progress|closed)$")
+    root_cause: str | None = None
+    notes: str | None = None
+
+
+@router.get("/investigations")
+def list_investigations(
+    system_id: uuid.UUID | None = None,
+    user: InternalUser = Depends(require_permission("findings.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = select(Investigation)
+    if system_id:
+        assert_system_access(db, user, system_id)
+        stmt = stmt.where(Investigation.system_id == system_id)
+    elif not is_global_org_role(db, user):
+        eng_ids = get_assigned_engagement_ids(db, user.id)
+        if not eng_ids:
+            return []
+        stmt = stmt.where(Investigation.engagement_id.in_(eng_ids))
+    rows = db.scalars(stmt.order_by(Investigation.created_at.desc()).limit(100)).all()
+    return [
+        {
+            "id": str(i.id),
+            "system_id": str(i.system_id),
+            "finding_id": str(i.finding_id) if i.finding_id else None,
+            "title": i.title,
+            "status": i.status,
+            "root_cause": i.root_cause,
+            "notes": i.notes,
+            "created_at": i.created_at.isoformat(),
+            "closed_at": i.closed_at.isoformat() if i.closed_at else None,
+        }
+        for i in rows
+    ]
+
+
+@router.patch("/investigations/{investigation_id}")
+def update_investigation(
+    investigation_id: uuid.UUID,
+    payload: InvestigationUpdateRequest,
+    user: InternalUser = Depends(require_permission("findings.update")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    inv = db.get(Investigation, investigation_id)
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Investigation not found")
+    assert_system_access(db, user, inv.system_id)
+    if payload.status is not None:
+        inv.status = payload.status
+        if payload.status == "closed":
+            inv.closed_at = datetime.now(timezone.utc)
+    if payload.root_cause is not None:
+        inv.root_cause = payload.root_cause
+    if payload.notes is not None:
+        inv.notes = payload.notes
+    db.commit()
+    return {"id": str(inv.id), "status": inv.status}
+
+
 @router.post("/investigations", status_code=status.HTTP_201_CREATED)
 def create_investigation(
     payload: InvestigationCreateRequest,
@@ -215,7 +407,75 @@ def trigger_alert(
     db.add(alert)
     db.commit()
     db.refresh(alert)
+    try:
+        from app.services.realtime_alerts import notify_users, resolve_alert_recipients
+
+        recipients = resolve_alert_recipients(db, system.engagement_id)
+        notify_users(
+            db,
+            user_ids=recipients,
+            title=alert.title,
+            message=f"Rule {alert.rule_code} triggered on {system.name}.",
+            severity=alert.severity,
+            category="suspicious_activity",
+            alert_id=alert.id,
+            system_id=system.id,
+            link_url=f"/systems/{system.id}",
+            metadata={"rule_code": alert.rule_code, "system_name": system.name},
+        )
+    except Exception:
+        pass
     return {"id": str(alert.id), "deduplicated": False, "status": alert.status}
+
+
+@router.get("/reports")
+def list_reports(
+    engagement_id: uuid.UUID | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    user: InternalUser = Depends(require_permission("findings.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = select(AuditReport)
+    if engagement_id:
+        assert_engagement_access(db, user, engagement_id)
+        stmt = stmt.where(AuditReport.engagement_id == engagement_id)
+    elif not is_global_org_role(db, user):
+        eng_ids = get_assigned_engagement_ids(db, user.id)
+        if not eng_ids:
+            return []
+        stmt = stmt.where(AuditReport.engagement_id.in_(eng_ids))
+    rows = db.scalars(stmt.order_by(AuditReport.created_at.desc()).limit(limit)).all()
+    if not rows:
+        return []
+    rep_ids = [r.id for r in rows]
+    vers = db.scalars(
+        select(ReportVersion)
+        .where(ReportVersion.report_id.in_(rep_ids))
+        .order_by(ReportVersion.version_number.desc())
+    ).all()
+    latest_by_rep: dict[uuid.UUID, ReportVersion] = {}
+    for v in vers:
+        if v.report_id not in latest_by_rep:
+            latest_by_rep[v.report_id] = v
+    return [
+        {
+            "id": str(r.id),
+            "client_id": str(r.client_id),
+            "engagement_id": str(r.engagement_id),
+            "report_type": r.report_type,
+            "title": r.title,
+            "created_at": r.created_at.isoformat(),
+            "latest_version": {
+                "id": str(latest_by_rep[r.id].id),
+                "version_number": latest_by_rep[r.id].version_number,
+                "status": latest_by_rep[r.id].status,
+                "approved_at": latest_by_rep[r.id].approved_at.isoformat() if latest_by_rep[r.id].approved_at else None,
+            }
+            if r.id in latest_by_rep
+            else None,
+        }
+        for r in rows
+    ]
 
 
 @router.post("/reports", status_code=status.HTTP_201_CREATED)

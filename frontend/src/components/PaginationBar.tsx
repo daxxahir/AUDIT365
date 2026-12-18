@@ -53,18 +53,20 @@ export function PaginationBar({
           type="button"
           disabled={safePage === 0}
           onClick={() => onPageChange(Math.max(0, safePage - 1))}
-          className="vx-btn-secondary"
+          aria-label="Previous page"
+          className="vx-btn-secondary min-h-[32px]"
         >
           Prev
         </button>
-        <span className="tabular-nums px-1">
+        <span className="tabular-nums px-1 text-slate-700 dark:text-slate-300">
           Page {safePage + 1} of {totalPages}
         </span>
         <button
           type="button"
           disabled={safePage >= totalPages - 1}
           onClick={() => onPageChange(Math.min(totalPages - 1, safePage + 1))}
-          className="vx-btn-secondary"
+          aria-label="Next page"
+          className="vx-btn-secondary min-h-[32px]"
         >
           Next
         </button>

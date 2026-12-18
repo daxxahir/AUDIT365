@@ -2,8 +2,15 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { Building2, Plus, Trash2 } from "lucide-react";
+import { AlertBanner } from "@/components/AlertBanner";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Drawer } from "@/components/Drawer";
+import { EmptyState, LoadingState } from "@/components/EmptyState";
+import { PageHeader } from "@/components/PageHeader";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
+import { StatusBadge } from "@/components/StatusBadge";
 import { apiFetch } from "@/services/api";
 
 interface ClientItem {
@@ -22,22 +29,32 @@ function getClientSortValue(c: ClientItem, key: keyof ClientItem) {
 
 export default function ClientsPage() {
   const [clients, setClients] = useState<ClientItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ClientItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const [clientCode, setClientCode] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [industry, setIndustry] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(35);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const { sort, toggleSort, sortedItems } = useTableSort(clients, getClientSortValue, {
     onSortChange: () => setPage(0),
   });
 
   async function load() {
+    setLoading(true);
     setError(null);
     try {
       setClients(await apiFetch<ClientItem[]>("/clients"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load clients");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -47,108 +64,172 @@ export default function ClientsPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    setSubmitting(true);
     setError(null);
+    setMessage(null);
     try {
       await apiFetch("/clients", {
         method: "POST",
         body: JSON.stringify({
-          client_code: clientCode,
-          company_name: companyName,
-          industry: industry || null,
+          client_code: clientCode.trim(),
+          company_name: companyName.trim(),
+          industry: industry.trim() || null,
           status: "active",
         }),
       });
       setClientCode("");
       setCompanyName("");
       setIndustry("");
+      setCreateOpen(false);
+      setMessage("Client registered.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create client");
+    } finally {
+      setSubmitting(false);
     }
   }
 
-  async function handleDelete(id: string, name: string) {
-    if (!window.confirm(`Delete client "${name}" and its engagements/systems?`)) return;
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     setError(null);
+    setMessage(null);
     try {
-      await apiFetch(`/clients/${id}`, { method: "DELETE" });
+      await apiFetch(`/clients/${deleteTarget.id}`, { method: "DELETE" });
+      setMessage(`Deleted client "${deleteTarget.company_name}".`);
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete client");
+    } finally {
+      setDeleting(false);
     }
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Clients</h1>
-        <p className="text-xs text-slate-500 mt-1">Click any client to manage Contacts, Authorizations, and Engagements.</p>
-      </div>
-      {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
+    <div className="space-y-4">
+      <PageHeader
+        title="Clients"
+        subtitle="Manage client organizations, contacts, authorizations, and connected systems."
+        actions={
+          <button type="button" onClick={() => setCreateOpen(true)} className="vx-btn-primary">
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add Client</span>
+          </button>
+        }
+      />
 
-      <form onSubmit={handleCreate} className="vx-card grid gap-3 sm:grid-cols-2 lg:grid-cols-4 p-4 items-end">
-        <div>
-          <label htmlFor="client-code" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Client Code</label>
-          <input id="client-code" required placeholder="e.g. ACME" value={clientCode} onChange={(e) => setClientCode(e.target.value)} className="vx-input" />
-        </div>
-        <div>
-          <label htmlFor="company-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Company Name</label>
-          <input id="company-name" required placeholder="Company Name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="vx-input" />
-        </div>
-        <div>
-          <label htmlFor="client-industry" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Industry</label>
-          <input id="client-industry" placeholder="Optional" value={industry} onChange={(e) => setIndustry(e.target.value)} className="vx-input" />
-        </div>
-        <button type="submit" className="vx-btn-primary h-[38px]">
-          Add Client
-        </button>
-      </form>
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
+      {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
       <PaginationBar total={sortedItems.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-        <table className="w-full text-sm text-left">
-          <thead className="border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500">
-            <tr>
-              <SortableTh label="Code" sortKey="client_code" sort={sort} onSort={toggleSort} />
-              <SortableTh label="Company" sortKey="company_name" sort={sort} onSort={toggleSort} />
-              <SortableTh label="Industry" sortKey="industry" sort={sort} onSort={toggleSort} />
-              <SortableTh label="Status" sortKey="status" sort={sort} onSort={toggleSort} />
-              <SortableTh label="Risk" sortKey="risk_classification" sort={sort} onSort={toggleSort} />
-              <th className="px-4 py-3">Manage</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sortedItems.slice(page * pageSize, (page + 1) * pageSize).map((c) => (
-              <tr key={c.id} className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                <td className="px-4 py-3 font-mono text-xs">{c.client_code}</td>
-                <td className="px-4 py-3 font-medium">
-                  <Link href={`/clients/${c.id}`} className="text-indigo-600 dark:text-indigo-400 hover:underline">
-                    {c.company_name}
-                  </Link>
-                </td>
-                <td className="px-4 py-3">{c.industry || "—"}</td>
-                <td className="px-4 py-3 capitalize">{c.status}</td>
-                <td className="px-4 py-3 capitalize">{c.risk_classification}</td>
-                <td className="px-4 py-3 flex items-center gap-2">
-                  <Link
-                    href={`/clients/${c.id}`}
-                    className="vx-btn-accent-outline"
-                  >
-                    Contacts &amp; Auth
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(c.id, c.company_name)}
-                    className="vx-btn-danger-outline"
-                  >
-                    Delete
-                  </button>
-                </td>
+
+      {loading ? (
+        <LoadingState label="Loading clients..." />
+      ) : sortedItems.length === 0 ? (
+        <EmptyState
+          icon={<Building2 className="h-7 w-7" />}
+          title="No clients registered yet"
+          description="Add your first client organization to connect systems and schedule audit reports."
+          action={
+            <button type="button" onClick={() => setCreateOpen(true)} className="vx-btn-primary">
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Client</span>
+            </button>
+          }
+        />
+      ) : (
+        <div className="vx-table-wrap">
+          <table className="w-full text-[13px] text-left">
+            <thead className="vx-thead">
+              <tr>
+                <SortableTh label="Code" sortKey="client_code" sort={sort} onSort={toggleSort} />
+                <SortableTh label="Company" sortKey="company_name" sort={sort} onSort={toggleSort} />
+                <SortableTh label="Industry" sortKey="industry" sort={sort} onSort={toggleSort} />
+                <SortableTh label="Status" sortKey="status" sort={sort} onSort={toggleSort} />
+                <SortableTh label="Risk" sortKey="risk_classification" sort={sort} onSort={toggleSort} />
+                <th className="px-3.5 py-2.5 text-right">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {sortedItems.slice(page * pageSize, (page + 1) * pageSize).map((c) => (
+                <tr key={c.id} className="vx-tr">
+                  <td className="px-3.5 py-2.5 font-mono text-xs text-slate-600">{c.client_code}</td>
+                  <td className="px-3.5 py-2.5 font-medium">
+                    <Link href={`/clients/${c.id}`} className="text-[#102B3F] hover:underline">
+                      {c.company_name}
+                    </Link>
+                  </td>
+                  <td className="px-3.5 py-2.5 text-slate-600">{c.industry || "—"}</td>
+                  <td className="px-3.5 py-2.5"><StatusBadge value={c.status} /></td>
+                  <td className="px-3.5 py-2.5"><StatusBadge value={c.risk_classification} /></td>
+                  <td className="px-3.5 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                    <Link href={`/clients/${c.id}`} className="vx-btn-accent-outline">
+                      Open Workspace
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(c)}
+                      className="vx-btn-danger-outline"
+                      aria-label={`Delete ${c.company_name}`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Delete</span>
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Drawer
+        open={createOpen}
+        onClose={() => !submitting && setCreateOpen(false)}
+        title="Add Client Organization"
+        subtitle="Register a new client for continuous monitoring and automated reporting."
+        footer={
+          <>
+            <button type="button" onClick={() => setCreateOpen(false)} disabled={submitting} className="vx-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="create-client-form" disabled={submitting} className="vx-btn-primary">
+              {submitting ? "Saving..." : "Create Client"}
+            </button>
+          </>
+        }
+      >
+        <form id="create-client-form" onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label htmlFor="client-code" className="block text-xs font-medium text-slate-700 mb-1">Client Code *</label>
+            <input id="client-code" required placeholder="e.g. ACME" value={clientCode} onChange={(e) => setClientCode(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="company-name" className="block text-xs font-medium text-slate-700 mb-1">Company Name *</label>
+            <input id="company-name" required placeholder="e.g. Acme Corporation" value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="client-industry" className="block text-xs font-medium text-slate-700 mb-1">Industry</label>
+            <input id="client-industry" placeholder="e.g. Manufacturing, FinTech" value={industry} onChange={(e) => setIndustry(e.target.value)} className="vx-input" />
+          </div>
+        </form>
+      </Drawer>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Client"
+        description={
+          deleteTarget
+            ? `Delete "${deleteTarget.company_name}" and all associated systems and audit records? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete Client"
+        busy={deleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

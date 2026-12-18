@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "@/styles/globals.css";
 import { AppShell } from "@/layouts/AppShell";
 
-const inter = Inter({
+const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
   display: "swap",
   variable: "--font-sans",
@@ -16,14 +16,14 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "VERIDOX — Enterprise Continuous Software Auditing Platform",
-  description: "Every change has a story. Every finding has evidence.",
+  title: "VERIDOX — Cypraon Enterprise Audit & Client Management",
+  description: "Enterprise continuous auditing, real-time alerting, and automated client reporting.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen antialiased">
+    <html lang="en" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+      <body className="min-h-screen antialiased bg-[#F8FAFC] text-[#0F172A]">
         <AppShell>{children}</AppShell>
       </body>
     </html>

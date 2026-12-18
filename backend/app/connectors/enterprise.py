@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.connectors import zoho_bigin as _zoho_bigin  # noqa: F401
 from app.connectors.base import BaseConnector
 from app.connectors.registry import connector_registry
 
@@ -50,11 +51,6 @@ class GenericRESTConnector(_BaseEnterpriseConnector):
     limitations = ["Read-only polling/webhook ingestion; write operations are disabled by default."]
 
 
-class ZohoBiginConnector(_BaseEnterpriseConnector):
-    connector_type = "zoho_bigin"
-    limitations = ["Historical audit visibility is bounded by Zoho Bigin API retention and OAuth scopes."]
-
-
 class ZohoCRMConnector(_BaseEnterpriseConnector):
     connector_type = "zoho_crm"
     limitations = ["Historical audit visibility is bounded by Zoho CRM API scopes and rate limits."]
@@ -65,5 +61,5 @@ class SAPConnector(_BaseEnterpriseConnector):
     limitations = ["Captures only authorized OData/RFC endpoints; does not claim full internal SAP kernel visibility."]
 
 
-for cls in (PostgreSQLConnector, GenericRESTConnector, ZohoBiginConnector, ZohoCRMConnector, SAPConnector):
+for cls in (PostgreSQLConnector, GenericRESTConnector, ZohoCRMConnector, SAPConnector):
     connector_registry.register(cls.connector_type, cls)

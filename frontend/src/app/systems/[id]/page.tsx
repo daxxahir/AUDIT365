@@ -3,10 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { AlertTriangle, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Compass, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertBanner } from "@/components/AlertBanner";
+import { PageHeader } from "@/components/PageHeader";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
 import { apiFetch } from "@/services/api";
+import { formatAuditValue } from "@/utils/format";
 import {
   isFailedLoginEvent,
   isSuspiciousEvent,
@@ -287,48 +290,55 @@ export default function SystemAuditWorkbenchPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <Link href="/systems" className="text-xs text-indigo-400 hover:underline">
-            &larr; Back to Connected Systems
-          </Link>
-          <h1 className="text-2xl font-bold mt-1">{system ? `${system.name} — Audit Logs` : "System Audit Logs"}</h1>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={() => void syncLiveLogs()}
-            className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            {syncing ? "Syncing..." : "Sync Live Logs"}
-          </button>
-          <button
-            type="button"
-            disabled={discovering}
-            onClick={() => void discoverInventory()}
-            className="rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50"
-          >
-            {discovering ? "Discovering..." : "Discover Forms, Fields & Files"}
-          </button>
-          <button type="button" onClick={() => void verifyLogs()} className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-500">
-            Verify Log Integrity
-          </button>
-          <button type="button" onClick={() => void checkSuspicious()} className="rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-500">
-            Check Suspicious Activity
-          </button>
-        </div>
+    <div className="space-y-4">
+      <div>
+        <Link href="/systems" className="text-xs font-medium text-[#102B3F] hover:underline">
+          &larr; Back to Connected Systems
+        </Link>
       </div>
+      <PageHeader
+        title={system ? `${system.name} — Audit Logs` : "System Audit Logs"}
+        subtitle={system ? `${system.system_type.toUpperCase()} · ${system.hosting_model.replace(/_/g, " ")} · Status: ${system.status}` : undefined}
+        actions={
+          <>
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void syncLiveLogs()}
+              className="vx-btn-primary text-xs"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              <span>{syncing ? "Syncing..." : "Sync Live Logs"}</span>
+            </button>
+            <button
+              type="button"
+              disabled={discovering}
+              onClick={() => void discoverInventory()}
+              className="vx-btn-secondary"
+            >
+              <Compass className="h-3.5 w-3.5 text-[#0F766E]" />
+              <span>{discovering ? "Discovering..." : "Discover Forms, Fields & Files"}</span>
+            </button>
+            <button type="button" onClick={() => void verifyLogs()} className="vx-btn-secondary">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E]" />
+              <span>Verify Log Integrity</span>
+            </button>
+            <button type="button" onClick={() => void checkSuspicious()} className="vx-btn-secondary">
+              <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
+              <span>Check Suspicious Activity</span>
+            </button>
+          </>
+        }
+      />
 
-      {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
-      {message && <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</div>}
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
+      {message && <AlertBanner variant="success">{message}</AlertBanner>}
       {integrity && (
-        <div className={`rounded-lg border p-3 text-sm ${integrity.valid ? "border-emerald-300 dark:border-emerald-400/50 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "border-red-300 dark:border-red-400/50 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300"}`}>
+        <AlertBanner variant={integrity.valid ? "success" : "error"}>
           {integrity.valid
             ? `All ${integrity.checked} audit log(s) are verified and untampered.`
             : `Warning: Tampering detected after checking ${integrity.checked} log(s).`}
-        </div>
+        </AlertBanner>
       )}
 
       {anomalies.length > 0 && (
@@ -418,22 +428,42 @@ export default function SystemAuditWorkbenchPage() {
       )}
 
       {/* Inventory Summary Cards + Tabs */}
-      <div className="grid gap-3 sm:grid-cols-4">
-        <button type="button" onClick={() => { setActiveTab("logs"); setInvPage(0); }} className={`text-left rounded-xl border p-4 ${activeTab === "logs" ? "border-indigo-500 bg-indigo-500/10" : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"}`}>
-          <div className="text-xs uppercase text-slate-500">Audit Logs</div>
-          <div className="text-2xl font-bold mt-1">{events.length}</div>
+      <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
+        <button
+          type="button"
+          aria-pressed={activeTab === "logs"}
+          onClick={() => { setActiveTab("logs"); setInvPage(0); }}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "logs" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+        >
+          <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Audit Logs</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{events.length}</div>
         </button>
-        <button type="button" onClick={() => { setActiveTab("forms"); setInvPage(0); }} className={`text-left rounded-xl border p-4 ${activeTab === "forms" ? "border-indigo-500 bg-indigo-500/10" : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"}`}>
-          <div className="text-xs uppercase text-slate-500">Forms</div>
-          <div className="text-2xl font-bold mt-1">{inventory.forms.length}</div>
+        <button
+          type="button"
+          aria-pressed={activeTab === "forms"}
+          onClick={() => { setActiveTab("forms"); setInvPage(0); }}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "forms" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+        >
+          <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Forms</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{inventory.forms.length}</div>
         </button>
-        <button type="button" onClick={() => { setActiveTab("fields"); setInvPage(0); }} className={`text-left rounded-xl border p-4 ${activeTab === "fields" ? "border-indigo-500 bg-indigo-500/10" : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"}`}>
-          <div className="text-xs uppercase text-slate-500">Fields</div>
-          <div className="text-2xl font-bold mt-1">{inventory.fields.length}</div>
+        <button
+          type="button"
+          aria-pressed={activeTab === "fields"}
+          onClick={() => { setActiveTab("fields"); setInvPage(0); }}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "fields" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+        >
+          <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Fields</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{inventory.fields.length}</div>
         </button>
-        <button type="button" onClick={() => { setActiveTab("files"); setInvPage(0); }} className={`text-left rounded-xl border p-4 ${activeTab === "files" ? "border-indigo-500 bg-indigo-500/10" : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"}`}>
-          <div className="text-xs uppercase text-slate-500">Files</div>
-          <div className="text-2xl font-bold mt-1">{inventory.files.length}</div>
+        <button
+          type="button"
+          aria-pressed={activeTab === "files"}
+          onClick={() => { setActiveTab("files"); setInvPage(0); }}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "files" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+        >
+          <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Files</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{inventory.files.length}</div>
         </button>
       </div>
 
@@ -569,7 +599,7 @@ export default function SystemAuditWorkbenchPage() {
       })()}
 
       {/* Audit Log Timeline */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+      <div className="vx-table-wrap">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-sm">Audit Log History ({sortedEvents.length})</span>
@@ -594,7 +624,7 @@ export default function SystemAuditWorkbenchPage() {
                       ? key === "suspicious" || key === "failed_logins"
                         ? "bg-red-600 text-white"
                         : "bg-indigo-600 text-white"
-                      : "border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-slate-200"
+                      : "border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                   }`}
                 >
                   {label}
@@ -630,28 +660,34 @@ export default function SystemAuditWorkbenchPage() {
                 return (
                 <React.Fragment key={ev.id}>
                   <tr className={`border-b border-slate-100 dark:border-slate-800/60 text-xs ${suspicious ? "bg-red-500/5" : ""}`}>
-                    <td className="px-4 py-2.5 text-slate-500">{new Date(ev.occurred_at || ev.observed_at).toLocaleString()}</td>
+                    <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap tabular-nums">{new Date(ev.occurred_at || ev.observed_at).toLocaleString()}</td>
                     <td className="px-4 py-2.5 font-medium">
                       <div className="flex items-center gap-1.5">
                         <span>{ev.event_category}</span>
                         {suspicious && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-red-500/15 text-red-400 px-1.5 py-0.5 text-[10px] font-medium">
+                          <span className="inline-flex items-center gap-0.5 rounded bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-400 px-1.5 py-0.5 text-[10px] font-medium">
                             <AlertTriangle className="h-2.5 w-2.5" />
                             {failedLogin ? "Failed Login" : "Review"}
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-2.5">{ev.actor_name || ev.actor_id || "Unknown"}</td>
-                    <td className="px-4 py-2.5">
-                      {ev.component_name || "-"}
+                    <td className="px-4 py-2.5 max-w-[160px] truncate" title={ev.actor_name || ev.actor_id || "Unknown"}>{ev.actor_name || ev.actor_id || "Unknown"}</td>
+                    <td className="px-4 py-2.5 max-w-[180px] truncate" title={`${ev.component_name || "—"}${ev.record_id ? ` / ${ev.record_id}` : ""}`}>
+                      {ev.component_name || "—"}
                       {ev.record_id ? ` / ${ev.record_id}` : ""}
                     </td>
-                    <td className="px-4 py-2.5 font-mono">{ev.field_name || ev.property_name || "-"}</td>
-                    <td className="px-4 py-2.5">
-                      {ev.old_value !== null || ev.new_value !== null
-                        ? `${typeof ev.old_value === "object" ? JSON.stringify(ev.old_value) : String(ev.old_value ?? "-")} → ${typeof ev.new_value === "object" ? JSON.stringify(ev.new_value) : String(ev.new_value ?? "-")}`
-                        : "-"}
+                    <td className="px-4 py-2.5 font-mono max-w-[140px] truncate" title={ev.field_name || ev.property_name || "—"}>{ev.field_name || ev.property_name || "—"}</td>
+                    <td className="px-4 py-2.5 font-mono max-w-[220px] truncate" title={`${formatAuditValue(ev.old_value, 120)} → ${formatAuditValue(ev.new_value, 120)}`}>
+                      {ev.old_value !== null || ev.new_value !== null ? (
+                        <>
+                          <span className="text-slate-500">{formatAuditValue(ev.old_value, 32)}</span>
+                          <span className="mx-1 text-slate-400">→</span>
+                          <span className="text-emerald-700 dark:text-emerald-400">{formatAuditValue(ev.new_value, 32)}</span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="px-4 py-2.5">
                       <button
@@ -668,7 +704,7 @@ export default function SystemAuditWorkbenchPage() {
                       <td colSpan={7} className="px-4 py-3 text-xs font-mono space-y-1">
                         <div>Event ID: {ev.id} | Source: {ev.event_source} | Seq: #{ev.sequence_no}</div>
                         <div>Integrity Hash: {ev.integrity_hash}</div>
-                        <pre className="whitespace-pre-wrap text-slate-400">{JSON.stringify(ev.metadata, null, 2)}</pre>
+                        <pre className="whitespace-pre-wrap text-slate-700 dark:text-slate-300">{JSON.stringify(ev.metadata, null, 2)}</pre>
                       </td>
                     </tr>
                   )}

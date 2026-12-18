@@ -30,10 +30,12 @@ from app.schemas.identity import (
     RoleCreateRequest,
     RoleOut,
     RolePermissionsUpdateRequest,
+    RoleUpdateRequest,
     UserCreateRequest,
     UserOut,
     UserUpdateRequest,
 )
+from app.services.realtime_alerts import notify_users, publish_rbac_refresh
 
 router = APIRouter(prefix="/api/v1", tags=["users-rbac"])
 
@@ -130,6 +132,30 @@ def update_user(
     user = db.get(InternalUser, user_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    old_roles, _ = get_user_roles_and_permissions(db, user.id)
+    old_status = user.status
+
+    if payload.status is not None and payload.status != "active" and "Super Admin" in old_roles:
+        other_active_admins = db.scalars(
+            select(InternalUser.id)
+            .join(UserRole, UserRole.user_id == InternalUser.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .where(Role.name == "Super Admin", InternalUser.status == "active", InternalUser.id != user.id)
+        ).all()
+        if not other_active_admins:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot deactivate the last active Super Admin")
+
+    if payload.role_names is not None and "Super Admin" in old_roles and "Super Admin" not in payload.role_names:
+        other_admins = db.scalars(
+            select(InternalUser.id)
+            .join(UserRole, UserRole.user_id == InternalUser.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .where(Role.name == "Super Admin", InternalUser.status == "active", InternalUser.id != user.id)
+        ).all()
+        if not other_admins:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot remove Super Admin role from the last active Super Admin")
+
     if payload.display_name is not None:
         user.display_name = payload.display_name
     if payload.status is not None:
@@ -149,7 +175,32 @@ def update_user(
     db.commit()
     db.info.pop("_rbac_cache", None)
     db.refresh(user)
-    record_access_log(db, action="users.update", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="internal_user", resource_id=str(user.id), request=request)
+    new_roles, _ = get_user_roles_and_permissions(db, user.id)
+    record_access_log(
+        db,
+        action="users.update",
+        status_val="success",
+        user_id=actor.id,
+        actor_email=actor.email,
+        resource_type="internal_user",
+        resource_id=str(user.id),
+        request=request,
+        details={"old_roles": old_roles, "new_roles": new_roles, "old_status": old_status, "new_status": user.status},
+    )
+    if payload.role_names is not None and sorted(old_roles) != sorted(new_roles):
+        notify_users(
+            db,
+            user_ids=[user.id],
+            title="Your RBAC roles were updated",
+            message=f"Roles updated by {actor.email}: {', '.join(new_roles) or 'None'}.",
+            severity="info",
+            category="rbac_change",
+            link_url="/profile",
+            metadata={"old_roles": old_roles, "new_roles": new_roles},
+        )
+        publish_rbac_refresh([user.id], reason="user_roles_updated")
+    elif payload.status is not None and payload.status != old_status:
+        publish_rbac_refresh([user.id], reason="user_status_updated")
     return _to_user_out(db, user)
 
 
@@ -246,6 +297,74 @@ def create_role(
     return RoleOut(id=role.id, name=role.name, description=role.description, is_system=role.is_system, permissions=sorted(p.code for p in perms))
 
 
+@router.patch("/roles/{role_id}", response_model=RoleOut)
+def update_role(
+    role_id: uuid.UUID,
+    payload: RoleUpdateRequest,
+    request: Request,
+    actor: InternalUser = Depends(require_permission("roles.manage")),
+    db: Session = Depends(get_db),
+) -> RoleOut:
+    role = db.scalar(
+        select(Role)
+        .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
+        .where(Role.id == role_id)
+    )
+    if not role:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    if payload.name is not None and payload.name != role.name:
+        if role.is_system:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Built-in system roles cannot be renamed")
+        if db.scalar(select(Role).where(Role.name == payload.name, Role.id != role.id)):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Role name already exists")
+        role.name = payload.name
+    if payload.description is not None:
+        role.description = payload.description
+    db.commit()
+    db.info.pop("_rbac_cache", None)
+    record_access_log(db, action="roles.update", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="role", resource_id=str(role.id), request=request)
+    return RoleOut(
+        id=role.id,
+        name=role.name,
+        description=role.description,
+        is_system=role.is_system,
+        permissions=sorted(rp.permission.code for rp in role.role_permissions),
+    )
+
+
+@router.delete("/roles/{role_id}")
+def delete_role(
+    role_id: uuid.UUID,
+    request: Request,
+    actor: InternalUser = Depends(require_permission("roles.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    role = db.get(Role, role_id)
+    if not role:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    if role.is_system:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Built-in system roles cannot be deleted")
+    assigned_user_ids = db.scalars(select(UserRole.user_id).where(UserRole.role_id == role.id)).all()
+    if assigned_user_ids:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Reassign users before deleting this role")
+    role_name = role.name
+    db.delete(role)
+    db.commit()
+    db.info.pop("_rbac_cache", None)
+    record_access_log(
+        db,
+        action="roles.delete",
+        status_val="success",
+        user_id=actor.id,
+        actor_email=actor.email,
+        resource_type="role",
+        resource_id=str(role_id),
+        request=request,
+        details={"role_name": role_name},
+    )
+    return {"deleted": True}
+
+
 @router.put("/roles/{role_id}/permissions", response_model=RoleOut)
 def set_role_permissions(
     role_id: uuid.UUID,
@@ -254,9 +373,22 @@ def set_role_permissions(
     actor: InternalUser = Depends(require_permission("roles.manage")),
     db: Session = Depends(get_db),
 ) -> RoleOut:
-    role = db.get(Role, role_id)
+    role = db.scalar(
+        select(Role)
+        .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
+        .where(Role.id == role_id)
+    )
     if not role:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    if role.name == "Super Admin":
+        required_admin_perms = {"roles.read", "roles.manage", "users.read", "users.update"}
+        missing = sorted(required_admin_perms - set(payload.permission_codes))
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Super Admin must retain core governance permissions: {', '.join(missing)}",
+            )
+    old_perms = sorted(rp.permission.code for rp in role.role_permissions)
     perms = db.scalars(select(Permission).where(Permission.code.in_(payload.permission_codes))).all() if payload.permission_codes else []
     if len(perms) != len(set(payload.permission_codes)):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="One or more permission codes not found")
@@ -267,8 +399,35 @@ def set_role_permissions(
         db.add(RolePermission(role_id=role.id, permission_id=p.id))
     db.commit()
     db.info.pop("_rbac_cache", None)
-    record_access_log(db, action="roles.permissions_updated", status_val="success", user_id=actor.id, actor_email=actor.email, resource_type="role", resource_id=str(role.id), request=request)
-    return RoleOut(id=role.id, name=role.name, description=role.description, is_system=role.is_system, permissions=sorted(p.code for p in perms))
+    new_perms = sorted(p.code for p in perms)
+    added = sorted(set(new_perms) - set(old_perms))
+    removed = sorted(set(old_perms) - set(new_perms))
+    record_access_log(
+        db,
+        action="roles.permissions_updated",
+        status_val="success",
+        user_id=actor.id,
+        actor_email=actor.email,
+        resource_type="role",
+        resource_id=str(role.id),
+        request=request,
+        details={"role_name": role.name, "added": added, "removed": removed},
+    )
+    if added or removed:
+        affected_user_ids = db.scalars(select(UserRole.user_id).where(UserRole.role_id == role.id)).all()
+        if affected_user_ids:
+            notify_users(
+                db,
+                user_ids=list(affected_user_ids),
+                title=f"Permissions updated for role '{role.name}'",
+                message=f"Updated by {actor.email}: +{len(added)} / -{len(removed)} permissions.",
+                severity="info",
+                category="rbac_change",
+                link_url="/profile",
+                metadata={"role_name": role.name, "added": added, "removed": removed},
+            )
+            publish_rbac_refresh(list(affected_user_ids), reason="role_permissions_updated")
+    return RoleOut(id=role.id, name=role.name, description=role.description, is_system=role.is_system, permissions=new_perms)
 
 
 @router.get("/security/access-logs", response_model=list[AccessLogOut])

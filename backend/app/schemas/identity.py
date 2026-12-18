@@ -106,6 +106,11 @@ class RoleCreateRequest(BaseModel):
     permission_codes: list[str] = Field(default_factory=list)
 
 
+class RoleUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    description: str | None = None
+
+
 class RolePermissionsUpdateRequest(BaseModel):
     permission_codes: list[str]
 

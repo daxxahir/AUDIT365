@@ -19,7 +19,7 @@ from app.database.session import get_db
 from app.models.agents import AgentRegistration
 from app.models.identity import InternalUser
 from app.permissions.dependencies import require_permission
-from app.permissions.isolation import assert_system_access
+from app.permissions.isolation import assert_system_access, get_assigned_engagement_ids, is_global_org_role
 
 router = APIRouter(prefix="/api/v1", tags=["agents-connectors"])
 
@@ -35,6 +35,37 @@ class AgentEnrollRequest(BaseModel):
 @router.get("/connectors/catalog")
 def get_connector_catalog(_: InternalUser = Depends(require_permission("systems.read"))) -> dict[str, Any]:
     return {"connectors": connector_registry.list_types()}
+
+
+@router.get("/agents")
+def list_agents(
+    system_id: uuid.UUID | None = None,
+    user: InternalUser = Depends(require_permission("systems.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = select(AgentRegistration)
+    if system_id:
+        assert_system_access(db, user, system_id)
+        stmt = stmt.where(AgentRegistration.system_id == system_id)
+    elif not is_global_org_role(db, user):
+        eng_ids = get_assigned_engagement_ids(db, user.id)
+        if not eng_ids:
+            return []
+        stmt = stmt.where(AgentRegistration.engagement_id.in_(eng_ids))
+    rows = db.scalars(stmt.order_by(AgentRegistration.created_at.desc())).all()
+    return [
+        {
+            "id": str(a.id),
+            "system_id": str(a.system_id),
+            "os_type": a.os_type,
+            "hostname": a.hostname,
+            "agent_version": a.agent_version,
+            "status": a.status,
+            "last_heartbeat_at": a.last_heartbeat_at.isoformat() if a.last_heartbeat_at else None,
+            "created_at": a.created_at.isoformat(),
+        }
+        for a in rows
+    ]
 
 
 @router.post("/agents/enroll", status_code=status.HTTP_201_CREATED)

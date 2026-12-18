@@ -56,57 +56,16 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, str]] = [
 ]
 
 ROLE_DEFINITIONS: dict[str, tuple[str, list[str]]] = {
-    "Super Admin": ("Full administrative and security access", [p[0] for p in DEFAULT_PERMISSIONS]),
-    "Audit Manager": (
-        "Manage clients, engagements, approvals, findings, and reports",
+    "Super Admin": ("Full platform-wide administrative, security, and configuration access", [p[0] for p in DEFAULT_PERMISSIONS]),
+    "Admin": (
+        "Operational and administrative access within assigned client boundaries",
         [
             "clients.read", "clients.create", "clients.update",
-            "engagements.read", "engagements.create", "engagements.update", "engagements.approve",
             "systems.read", "systems.create", "systems.update", "systems.connect",
             "audit_events.read", "audit_events.export",
             "evidence.read", "evidence.upload", "evidence.download",
             "findings.read", "findings.create", "findings.update", "findings.close",
-            "users.read", "roles.read", "ai.query",
-        ],
-    ),
-    "Senior Auditor": (
-        "Lead audits, manage systems, investigate findings, and draft reports",
-        [
-            "clients.read", "engagements.read", "engagements.update",
-            "systems.read", "systems.create", "systems.update", "systems.connect",
-            "audit_events.read", "audit_events.export",
-            "evidence.read", "evidence.upload", "evidence.download",
-            "findings.read", "findings.create", "findings.update",
             "ai.query",
-        ],
-    ),
-    "Auditor": (
-        "Conduct monitoring, inspect events, upload evidence, and create findings",
-        [
-            "clients.read", "engagements.read", "systems.read",
-            "audit_events.read", "evidence.read", "evidence.upload",
-            "findings.read", "findings.create", "findings.update", "ai.query",
-        ],
-    ),
-    "Reviewer": (
-        "Review findings, evidence, and reports",
-        [
-            "clients.read", "engagements.read", "systems.read",
-            "audit_events.read", "evidence.read", "evidence.download",
-            "findings.read", "findings.close", "ai.query",
-        ],
-    ),
-    "Viewer": (
-        "Read-only access to authorized audit views",
-        ["clients.read", "engagements.read", "systems.read", "audit_events.read", "evidence.read", "findings.read"],
-    ),
-    "Security Admin": (
-        "Manage users, roles, security settings, and access logs",
-        [
-            "users.read", "users.create", "users.update",
-            "roles.read", "roles.manage",
-            "settings.read", "settings.manage",
-            "audit_events.read", "ai.manage",
         ],
     ),
 }
@@ -190,6 +149,19 @@ def record_access_log(
     )
     db.add(log)
     db.commit()
+    if status_val in ("denied", "failure"):
+        try:
+            from app.services.realtime_alerts import evaluate_access_log_for_alerts
+
+            evaluate_access_log_for_alerts(
+                db,
+                action=action,
+                status_val=status_val,
+                user_id=user_id,
+                actor_email=actor_email,
+            )
+        except Exception:
+            pass
 
 
 def get_current_user(

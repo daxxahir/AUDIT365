@@ -18,4 +18,9 @@ CELERY_BEAT_SCHEDULE: dict[str, dict] = {
         "schedule": crontab(hour=3, minute=30),
         "options": {"queue": "event_processing"},
     },
+    "veridox-run-due-report-schedules": {
+        "task": "veridox.reports.run_due_schedules",
+        "schedule": crontab(minute="*/15"),
+        "options": {"queue": "event_processing"},
+    },
 }

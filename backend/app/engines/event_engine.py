@@ -202,6 +202,13 @@ def ingest_events(
     if new_events:
         db.add_all(new_events)
     db.commit()
+    if event_ids:
+        try:
+            from app.services.realtime_alerts import evaluate_ingested_events_for_alerts
+
+            evaluate_ingested_events_for_alerts(db, system=system, event_ids=event_ids)
+        except Exception:
+            pass
     return accepted, duplicates, event_ids
 
 

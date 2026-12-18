@@ -70,3 +70,58 @@ def prune_old_discovery_objects_task(keep_latest_jobs: int = 3) -> dict[str, int
         )
         db.commit()
         return {"deleted_objects": int(res.rowcount or 0)}
+
+
+@celery_app.task(
+    name="veridox.reports.run_due_schedules",
+    queue="event_processing",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=3,
+)
+def run_due_report_schedules_task() -> dict[str, int]:
+    """Execute all active, due client report schedules idempotently."""
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from app.models.organization import Client
+    from app.models.reporting import ReportSchedule, ReportTemplate
+    from app.services.reporting_engine import (
+        advance_schedule_next_run,
+        compute_reporting_period,
+        execute_report_run,
+    )
+
+    now = datetime.now(timezone.utc)
+    executed = 0
+    with SessionLocal() as db:
+        due = db.scalars(
+            select(ReportSchedule).where(
+                ReportSchedule.is_active.is_(True),
+                ReportSchedule.next_run_at <= now,
+            )
+        ).all()
+        for sched in due:
+            client = db.get(Client, sched.client_id)
+            tpl = db.get(ReportTemplate, sched.template_id)
+            if not client or not tpl:
+                continue
+            p_start, p_end, p_label = compute_reporting_period(sched.frequency, now)
+            idem_key = f"sched-{sched.id}-{p_start.date().isoformat()}-{p_end.date().isoformat()}"
+            sys_ids = [uuid.UUID(s) for s in (sched.included_system_ids or [])]
+            execute_report_run(
+                db,
+                client=client,
+                template=tpl,
+                report_type=sched.frequency,
+                period_start=p_start,
+                period_end=p_end,
+                idempotency_key=idem_key,
+                title=f"{client.company_name} — {sched.frequency.title()} Report ({p_label})",
+                schedule_id=sched.id,
+                system_ids=sys_ids or None,
+            )
+            sched.last_run_at = now
+            sched.next_run_at = advance_schedule_next_run(sched, now)
+            db.commit()
+            executed += 1
+    return {"executed_schedules": executed}

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { AlertBanner } from "@/components/AlertBanner";
 import { PaginationBar } from "@/components/PaginationBar";
 import { apiFetch, fetchCurrentUser, type UserProfile } from "@/services/api";
 
@@ -71,11 +72,11 @@ export default function ProfilePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">My Profile &amp; Sessions</h1>
-        <p className="text-xs text-slate-500 mt-1">Manage your account credentials and active refresh sessions.</p>
+        <h1 className="vx-page-title">My Profile &amp; Sessions</h1>
+        <p className="vx-page-subtitle">Manage your account credentials and active refresh sessions.</p>
       </div>
-      {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
-      {message && <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</div>}
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
+      {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
       <div className="grid gap-6 lg:grid-cols-2 items-start">
         {user && (

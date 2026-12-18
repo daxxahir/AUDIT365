@@ -141,7 +141,7 @@ class AssignmentOut(BaseModel):
 
 class SystemCreateRequest(BaseModel):
     client_id: uuid.UUID
-    engagement_id: uuid.UUID
+    engagement_id: uuid.UUID | None = None
     name: str = Field(min_length=2, max_length=255)
     system_type: str = Field(min_length=2, max_length=64)
     hosting_model: str = Field(default="cloud", pattern="^(on_premises|cloud|hybrid|private_cloud)$")

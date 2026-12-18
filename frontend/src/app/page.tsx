@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
-  AlertCircle,
   Building2,
   CheckCircle2,
   ExternalLink,
@@ -15,6 +14,7 @@ import {
   LogIn,
   RefreshCw,
 } from "lucide-react";
+import { AlertBanner } from "@/components/AlertBanner";
 import { CategoryDonutChart, HorizontalBarChart, type ChartDatum } from "@/components/AuditCharts";
 import { apiFetch, fetchPlatformHealth, getStoredTokens, type HealthResponse } from "@/services/api";
 import { formatAuditValue } from "@/utils/format";
@@ -329,21 +329,21 @@ export default function DashboardPage() {
     : "All Clients";
 
   return (
-    <div className="space-y-6 max-w-7xl">
+    <div className="space-y-6">
       {/* Header + Compact Health Strip */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">Client Audit Log Dashboard</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
+          <h1 className="vx-page-title">Client Audit Log Dashboard</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
             Click any client, category (ERPNext, Website, Database, Other), or form field bar to drill down.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {health && (
-            <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs">
-              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-              <span className="font-medium capitalize">{health.status}</span>
-              <span className="text-slate-400">
+            <div className="vx-card inline-flex items-center gap-2 px-3 py-2 text-xs">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="font-semibold capitalize text-slate-800 dark:text-slate-100">{health.status}</span>
+              <span className="text-slate-500 dark:text-slate-400 tabular-nums">
                 DB: {health.checks.database} · Redis: {health.checks.redis}
               </span>
             </div>
@@ -352,7 +352,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={clearAllFilters}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="vx-btn-secondary py-2"
             >
               <FilterX className="h-3.5 w-3.5" />
               Reset Filters
@@ -360,40 +360,41 @@ export default function DashboardPage() {
           )}
           <button
             type="button"
+            disabled={loading}
             onClick={() => void loadDashboard()}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500"
+            className="vx-btn-primary text-xs px-3.5 py-2"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
         </div>
       </div>
 
       {loading && (
-        <div className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
+        <div className="vx-card flex items-center gap-2.5 p-6 text-sm text-slate-600 dark:text-slate-300">
+          <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
           <span>Loading client audit log analytics...</span>
         </div>
       )}
 
-      {error && (
-        <div className="flex items-center gap-2 rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 text-sm text-red-700 dark:text-red-300">
-          <AlertCircle className="h-5 w-5 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
 
       {!loading && !hasToken && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold">Sign in to view Client Audit Analytics</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Sign in with your VERIDOX account to explore client-wise audit log counts, category breakdowns, and form field graphs.
+        <div className="vx-card-elevated p-6 sm:p-8 grid gap-6 md:grid-cols-[1fr_auto] items-center">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+              Continuous Audit Analytics
+            </div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">
+              Sign in to view Client Audit Analytics
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+              Explore client-wise audit log counts, platform category breakdowns, field-level change graphs, and tamper-evident event trails.
             </p>
           </div>
           <Link
             href="/login"
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+            className="vx-btn-primary px-5 py-2.5 justify-self-start md:justify-self-end"
           >
             <LogIn className="h-4 w-4" />
             Sign In
@@ -404,47 +405,55 @@ export default function DashboardPage() {
       {!loading && hasToken && (
         <>
           {/* Summary KPI Cards */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-500 uppercase tracking-wider">
+          <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
+            <div className="vx-card p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                 <span>Clients</span>
-                <Building2 className="h-4 w-4 text-indigo-500" />
+                <span className="h-7 w-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center">
+                  <Building2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                </span>
               </div>
-              <div className="mt-2 text-2xl font-bold tabular-nums">{clients.length}</div>
-              <div className="mt-1 text-xs text-slate-500 truncate">
-                Scope: <span className="font-medium text-slate-700 dark:text-slate-300">{selectedClientName}</span>
+              <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{clients.length}</div>
+              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400 truncate">
+                Scope: <span className="font-medium text-slate-800 dark:text-slate-200">{selectedClientName}</span>
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-500 uppercase tracking-wider">
-                <span>Matching Audit Logs</span>
-                <Activity className="h-4 w-4 text-cyan-500" />
+            <div className="vx-card p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400 uppercase tracking-wider">
+                <span>Matching Logs</span>
+                <span className="h-7 w-7 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 flex items-center justify-center">
+                  <Activity className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
+                </span>
               </div>
-              <div className="mt-2 text-2xl font-bold tabular-nums">{filteredEvents.length.toLocaleString()}</div>
-              <div className="mt-1 text-xs text-slate-500">
+              <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{filteredEvents.length.toLocaleString()}</div>
+              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
                 of {events.length.toLocaleString()} total events
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-500 uppercase tracking-wider">
-                <span>Form Fields Tracked</span>
-                <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
+            <div className="vx-card p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400 uppercase tracking-wider">
+                <span>Fields Tracked</span>
+                <span className="h-7 w-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center">
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                </span>
               </div>
-              <div className="mt-2 text-2xl font-bold tabular-nums">{formFieldData.length}</div>
-              <div className="mt-1 text-xs text-slate-500 truncate">
+              <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{formFieldData.length}</div>
+              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400 truncate">
                 {selectedField ? `Filtered: ${selectedField}` : "Click any field bar below"}
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-500 uppercase tracking-wider">
+            <div className="vx-card p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                 <span>Categories</span>
-                <Layers className="h-4 w-4 text-amber-500" />
+                <span className="h-7 w-7 rounded-lg bg-amber-50 dark:bg-amber-950/60 flex items-center justify-center">
+                  <Layers className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+                </span>
               </div>
-              <div className="mt-2 text-2xl font-bold tabular-nums">{platformCategoryData.length}</div>
-              <div className="mt-1 text-xs text-slate-500 truncate">
+              <div className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-50">{platformCategoryData.length}</div>
+              <div className="mt-1 text-xs text-slate-600 dark:text-slate-400 truncate">
                 {selectedPlatformCat ? `Active: ${selectedPlatformCat}` : "ERPNext, Website, DB, Other"}
               </div>
             </div>
@@ -452,8 +461,8 @@ export default function DashboardPage() {
 
           {/* Clickable Client Quick Pills */}
           {clients.length > 0 && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-slate-500 px-1">Client Filter:</span>
+            <div className="vx-card p-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-400 px-1">Client Filter:</span>
               <button
                 type="button"
                 onClick={() => setSelectedClientId(null)}
@@ -527,114 +536,6 @@ export default function DashboardPage() {
               emptyMessage="No event categories recorded for this selection."
               maxItems={12}
             />
-          </div>
-
-          {/* Row 3: Interactive Drill-down Audit Logs Table */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <h2 className="text-base font-semibold">
-                  Filtered Audit Logs ({filteredEvents.length.toLocaleString()})
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Showing latest {Math.min(filteredEvents.length, 25)} matching events
-                  {selectedClientId ? ` · Client: ${selectedClientName}` : ""}
-                  {selectedPlatformCat ? ` · Category: ${selectedPlatformCat}` : ""}
-                  {selectedField ? ` · Field: ${selectedField}` : ""}
-                </p>
-              </div>
-              <Link
-                href={eventsHref}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <span>Open in Audit Events</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-
-            {filteredEvents.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                No audit logs match the selected filters.
-              </div>
-            ) : (
-              <div className="overflow-x-auto w-full">
-                <table className="w-full text-xs text-left">
-                  <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 uppercase text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3 whitespace-nowrap">Client</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Category</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Form Field</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Component / Record</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Change (Old → New)</th>
-                      <th className="px-4 py-3 whitespace-nowrap">Actor</th>
-                      <th className="px-4 py-3 whitespace-nowrap">When</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredEvents.slice(0, 25).map((ev) => {
-                      const client = clientMap.get(ev.client_id);
-                      const sys = systemMap.get(ev.system_id);
-                      const oldText = formatCompactValue(ev.old_value);
-                      const newText = formatCompactValue(ev.new_value);
-                      const actorText = ev.actor_name || ev.actor_id || "—";
-                      return (
-                        <tr
-                          key={ev.id}
-                          className="border-b border-slate-100 dark:border-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                        >
-                          <td className="px-4 py-2.5 font-medium max-w-[140px] truncate">
-                            {client ? (
-                              <Link href={`/clients/${client.id}`} className="text-indigo-600 dark:text-indigo-400 hover:underline" title={client.company_name}>
-                                {client.company_name}
-                              </Link>
-                            ) : (
-                              ev.client_id.slice(0, 8)
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                              <span
-                                className="h-2 w-2 rounded-full shrink-0"
-                                style={{ backgroundColor: PLATFORM_CATEGORY_COLORS[ev.platformCategory] }}
-                              />
-                              {ev.platformCategory}
-                            </span>
-                            <div className="text-[11px] text-slate-500 mt-0.5">{ev.event_category}</div>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-[11px] max-w-[150px] truncate">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedField(selectedField === ev.fieldKey ? null : ev.fieldKey)
-                              }
-                              title={ev.fieldKey}
-                              className="text-indigo-600 dark:text-indigo-400 hover:underline text-left truncate max-w-full"
-                            >
-                              {ev.fieldKey}
-                            </button>
-                          </td>
-                          <td className="px-4 py-2.5 max-w-[160px]">
-                            <div className="truncate" title={ev.component_name || sys?.name || "—"}>{ev.component_name || sys?.name || "—"}</div>
-                            {ev.record_id && (
-                              <div className="text-[11px] text-slate-500 font-mono truncate" title={ev.record_id}>{ev.record_id}</div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-[11px] max-w-[220px] truncate" title={`${oldText} → ${newText}`}>
-                            <span className="text-slate-500">{oldText}</span>
-                            <span className="mx-1 text-slate-400">→</span>
-                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">{newText}</span>
-                          </td>
-                          <td className="px-4 py-2.5 max-w-[150px] truncate" title={actorText}>{actorText}</td>
-                          <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap tabular-nums">
-                            {new Date(ev.occurred_at || ev.observed_at).toLocaleString()}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </div>
         </>
       )}

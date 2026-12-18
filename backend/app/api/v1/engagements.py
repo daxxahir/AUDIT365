@@ -151,6 +151,31 @@ def add_scope(
     )
 
 
+@router.get("/{engagement_id}/assignments")
+def list_assignments(
+    engagement_id: uuid.UUID,
+    user: InternalUser = Depends(require_permission("engagements.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    assert_engagement_access(db, user, engagement_id)
+    rows = db.execute(
+        select(EngagementAssignment, InternalUser)
+        .join(InternalUser, InternalUser.id == EngagementAssignment.user_id)
+        .where(EngagementAssignment.engagement_id == engagement_id)
+    ).all()
+    return [
+        {
+            "id": str(a.id),
+            "engagement_id": str(a.engagement_id),
+            "user_id": str(a.user_id),
+            "email": u.email,
+            "display_name": u.display_name,
+            "assignment_role": a.assignment_role,
+        }
+        for a, u in rows
+    ]
+
+
 @router.post("/{engagement_id}/assignments", response_model=AssignmentOut, status_code=status.HTTP_201_CREATED)
 def assign_auditor(
     engagement_id: uuid.UUID,

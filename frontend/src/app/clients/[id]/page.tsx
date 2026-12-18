@@ -3,22 +3,15 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { ArrowLeft, ExternalLink, FileCheck2, Plus, Server, Users } from "lucide-react";
+import { AlertBanner } from "@/components/AlertBanner";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Drawer } from "@/components/Drawer";
+import { EmptyState, LoadingState } from "@/components/EmptyState";
+import { PageHeader } from "@/components/PageHeader";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
+import { StatusBadge } from "@/components/StatusBadge";
 import { apiFetch } from "@/services/api";
-
-function getContactSortValue(
-  c: ContactItem,
-  key: "contact_type" | "full_name" | "title" | "email" | "phone",
-) {
-  return c[key];
-}
-
-function getAuthSortValue(
-  a: AuthItem,
-  key: "title" | "authorization_type" | "authorized_by_name" | "permitted_access_level" | "status",
-) {
-  return a[key];
-}
 
 interface ClientDetail {
   id: string;
@@ -50,6 +43,26 @@ interface AuthItem {
   approved_at: string | null;
 }
 
+interface SystemItem {
+  id: string;
+  client_id: string;
+  name: string;
+  system_type: string;
+  hosting_model: string;
+  status: string;
+}
+
+function getContactSortValue(c: ContactItem, key: "contact_type" | "full_name" | "title" | "email" | "phone") {
+  return c[key];
+}
+
+function getAuthSortValue(
+  a: AuthItem,
+  key: "title" | "authorization_type" | "authorized_by_name" | "permitted_access_level" | "status",
+) {
+  return a[key];
+}
+
 async function sha256Hex(file: File | null, fallbackText: string): Promise<string> {
   const buf = file ? await file.arrayBuffer() : new TextEncoder().encode(fallbackText);
   const hashBuf = await crypto.subtle.digest("SHA-256", buf);
@@ -65,19 +78,19 @@ export default function ClientDetailPage() {
   const [client, setClient] = useState<ClientDetail | null>(null);
   const [contacts, setContacts] = useState<ContactItem[]>([]);
   const [auths, setAuths] = useState<AuthItem[]>([]);
-  const [tab, setTab] = useState<"contacts" | "authorizations">("contacts");
+  const [systems, setSystems] = useState<SystemItem[]>([]);
+  const [tab, setTab] = useState<"contacts" | "authorizations" | "systems">("contacts");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const {
-    sort: contactSort,
-    toggleSort: toggleContactSort,
-    sortedItems: sortedContacts,
-  } = useTableSort(contacts, getContactSortValue);
-  const {
-    sort: authSort,
-    toggleSort: toggleAuthSort,
-    sortedItems: sortedAuths,
-  } = useTableSort(auths, getAuthSortValue);
+
+  const [contactDrawerOpen, setContactDrawerOpen] = useState(false);
+  const [authDrawerOpen, setAuthDrawerOpen] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState<AuthItem | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const { sort: contactSort, toggleSort: toggleContactSort, sortedItems: sortedContacts } = useTableSort(contacts, getContactSortValue);
+  const { sort: authSort, toggleSort: toggleAuthSort, sortedItems: sortedAuths } = useTableSort(auths, getAuthSortValue);
 
   // Contact form
   const [contactType, setContactType] = useState("technical");
@@ -94,18 +107,23 @@ export default function ClientDetailPage() {
   const [authFile, setAuthFile] = useState<File | null>(null);
 
   const load = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
-      const [c, cts, aus] = await Promise.all([
+      const [c, cts, aus, syss] = await Promise.all([
         apiFetch<ClientDetail>(`/clients/${clientId}`),
         apiFetch<ContactItem[]>(`/clients/${clientId}/contacts`),
         apiFetch<AuthItem[]>(`/clients/${clientId}/authorizations`),
+        apiFetch<SystemItem[]>("/systems").catch(() => [] as SystemItem[]),
       ]);
       setClient(c);
       setContacts(cts);
       setAuths(aus);
+      setSystems(syss.filter((s) => s.client_id === clientId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load client details");
+    } finally {
+      setLoading(false);
     }
   }, [clientId]);
 
@@ -115,6 +133,7 @@ export default function ClientDetailPage() {
 
   async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
+    setSubmitting(true);
     setError(null);
     setMessage(null);
     try {
@@ -122,25 +141,30 @@ export default function ClientDetailPage() {
         method: "POST",
         body: JSON.stringify({
           contact_type: contactType,
-          full_name: fullName,
-          title: contactTitle || null,
-          email: contactEmail || null,
-          phone: contactPhone || null,
+          full_name: fullName.trim(),
+          title: contactTitle.trim() || null,
+          email: contactEmail.trim() || null,
+          phone: contactPhone.trim() || null,
+          is_primary: contacts.length === 0,
         }),
       });
       setFullName("");
       setContactTitle("");
       setContactEmail("");
       setContactPhone("");
+      setContactDrawerOpen(false);
       setMessage("Contact added.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add contact");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   async function handleUploadAuth(e: React.FormEvent) {
     e.preventDefault();
+    setSubmitting(true);
     setError(null);
     setMessage(null);
     try {
@@ -150,8 +174,8 @@ export default function ClientDetailPage() {
         method: "POST",
         body: JSON.stringify({
           authorization_type: authType,
-          title: authTitle,
-          authorized_by_name: authByName,
+          title: authTitle.trim(),
+          authorized_by_name: authByName.trim(),
           permitted_access_level: accessLevel,
           document_hash: docHash,
           storage_ref: storageRef,
@@ -160,10 +184,13 @@ export default function ClientDetailPage() {
       setAuthTitle("");
       setAuthByName("");
       setAuthFile(null);
-      setMessage("Authorization uploaded (status: uploaded — click Approve to authorize engagements).");
+      setAuthDrawerOpen(false);
+      setMessage("Authorization uploaded.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to upload authorization");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -179,78 +206,94 @@ export default function ClientDetailPage() {
     }
   }
 
-  async function handleRevokeAuth(authId: string) {
+  async function confirmRevokeAuth() {
+    if (!revokeTarget) return;
+    setSubmitting(true);
     setError(null);
     setMessage(null);
     try {
-      await apiFetch(`/clients/${clientId}/authorizations/${authId}/revoke`, { method: "POST" });
+      await apiFetch(`/clients/${clientId}/authorizations/${revokeTarget.id}/revoke`, { method: "POST" });
       setMessage("Authorization revoked.");
+      setRevokeTarget(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to revoke authorization");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <div>
-          <Link href="/clients" className="text-xs text-indigo-400 hover:underline">
-            &larr; Back to Clients
-          </Link>
-          <h1 className="text-2xl font-bold mt-1">{client ? `${client.company_name} (${client.client_code})` : "Client Details"}</h1>
-        </div>
-        {client && (
-          <div className="text-xs rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-1.5">
-            Status: <span className="font-semibold capitalize">{client.status}</span> | Risk:{" "}
-            <span className="font-semibold capitalize">{client.risk_classification}</span>
-          </div>
-        )}
+        <Link href="/clients" className="inline-flex items-center gap-1 text-xs font-medium text-[#102B3F] hover:underline">
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Back to Clients</span>
+        </Link>
       </div>
 
-      {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
-      {message && <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</div>}
-
-      <div className="flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-        <button
-          type="button"
-          onClick={() => setTab("contacts")}
-          className={`rounded-lg px-3.5 py-1.5 text-sm font-medium ${tab === "contacts" ? "bg-indigo-600 text-white" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}
-        >
-          Contacts ({contacts.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("authorizations")}
-          className={`rounded-lg px-3.5 py-1.5 text-sm font-medium ${tab === "authorizations" ? "bg-indigo-600 text-white" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}
-        >
-          Authorizations ({auths.length})
-        </button>
-      </div>
-
-      {tab === "contacts" && (
-        <div className="space-y-4">
-          <form onSubmit={handleAddContact} className="grid gap-3 sm:grid-cols-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-            <select value={contactType} onChange={(e) => setContactType(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-              <option value="primary">Primary</option>
-              <option value="technical">Technical</option>
-              <option value="it_admin">IT Admin</option>
-              <option value="security">Security</option>
-              <option value="finance">Finance</option>
-              <option value="management">Management</option>
-            </select>
-            <input required placeholder="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-            <input placeholder="Title / Role" value={contactTitle} onChange={(e) => setContactTitle(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-            <input type="email" placeholder="Email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-            <input placeholder="Phone" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-            <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
-              Add Contact
+      <PageHeader
+        title={client ? `${client.company_name} (${client.client_code})` : "Client Workspace"}
+        subtitle={client ? `${client.industry || "Enterprise Client"} · Status: ${client.status} · Risk: ${client.risk_classification}` : undefined}
+        actions={
+          <>
+            <button type="button" onClick={() => setContactDrawerOpen(true)} className="vx-btn-secondary">
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Contact</span>
             </button>
-          </form>
+            <button type="button" onClick={() => setAuthDrawerOpen(true)} className="vx-btn-primary">
+              <Plus className="h-3.5 w-3.5" />
+              <span>Upload Authorization</span>
+            </button>
+          </>
+        }
+      />
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500">
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
+      {message && <AlertBanner variant="success">{message}</AlertBanner>}
+
+      <div className="flex flex-wrap gap-1.5 border-b border-[#E2E8F0] pb-2">
+        {[
+          { key: "contacts" as const, label: `Contacts (${contacts.length})`, icon: Users },
+          { key: "authorizations" as const, label: `Authorizations (${auths.length})`, icon: FileCheck2 },
+          { key: "systems" as const, label: `Connected Systems (${systems.length})`, icon: Server },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setTab(t.key)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                active ? "bg-[#102B3F] text-white" : "text-slate-600 hover:bg-[#F1F5F9]"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {loading ? (
+        <LoadingState label="Loading client workspace..." />
+      ) : tab === "contacts" ? (
+        sortedContacts.length === 0 ? (
+          <EmptyState
+            title="No contacts recorded"
+            description="Add a technical, security, or primary client contact."
+            action={
+              <button type="button" onClick={() => setContactDrawerOpen(true)} className="vx-btn-primary">
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Contact</span>
+              </button>
+            }
+          />
+        ) : (
+          <div className="vx-table-wrap">
+            <table className="w-full text-[13px] text-left">
+              <thead className="vx-thead">
                 <tr>
                   <SortableTh label="Type" sortKey="contact_type" sort={contactSort} onSort={toggleContactSort} />
                   <SortableTh label="Name" sortKey="full_name" sort={contactSort} onSort={toggleContactSort} />
@@ -260,86 +303,60 @@ export default function ClientDetailPage() {
                 </tr>
               </thead>
               <tbody>
-                {sortedContacts.map((c) => (
-                  <tr key={c.id} className="border-b border-slate-100 dark:border-slate-800/60">
-                    <td className="px-4 py-3 capitalize">{c.contact_type}</td>
-                    <td className="px-4 py-3 font-medium">{c.full_name}</td>
-                    <td className="px-4 py-3">{c.title || "-"}</td>
-                    <td className="px-4 py-3">{c.email || "-"}</td>
-                    <td className="px-4 py-3">{c.phone || "-"}</td>
+                {sortedContacts.map((ct) => (
+                  <tr key={ct.id} className="vx-tr">
+                    <td className="px-3.5 py-2.5 capitalize">{ct.contact_type}</td>
+                    <td className="px-3.5 py-2.5 font-medium">{ct.full_name}</td>
+                    <td className="px-3.5 py-2.5">{ct.title || "—"}</td>
+                    <td className="px-3.5 py-2.5">{ct.email || "—"}</td>
+                    <td className="px-3.5 py-2.5">{ct.phone || "—"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {tab === "authorizations" && (
-        <div className="space-y-4">
-          <form onSubmit={handleUploadAuth} className="grid gap-3 sm:grid-cols-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-            <select value={authType} onChange={(e) => setAuthType(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-              <option>Audit Agreement</option>
-              <option>NDA</option>
-              <option>Monitoring Authorization</option>
-              <option>Database Access Authorization</option>
-              <option>Administrator Access Authorization</option>
-              <option>Agent Installation Authorization</option>
-              <option>Data Processing Agreement</option>
-            </select>
-            <input required placeholder="Authorization Title" value={authTitle} onChange={(e) => setAuthTitle(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-            <input required placeholder="Authorized By (Client Signatory)" value={authByName} onChange={(e) => setAuthByName(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm" />
-            <select value={accessLevel} onChange={(e) => setAccessLevel(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
-              <option value="read_only">Read Only</option>
-              <option value="elevated_read">Elevated Read</option>
-              <option value="administrator">Administrator</option>
-            </select>
-            <input
-              type="file"
-              onChange={(e) => setAuthFile(e.target.files?.[0] || null)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
-            />
-            <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
-              Upload Authorization
-            </button>
-          </form>
-
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500">
+        )
+      ) : tab === "authorizations" ? (
+        sortedAuths.length === 0 ? (
+          <EmptyState
+            title="No authorizations uploaded"
+            description="Upload a signed monitoring or security assessment authorization."
+            action={
+              <button type="button" onClick={() => setAuthDrawerOpen(true)} className="vx-btn-primary">
+                <Plus className="h-3.5 w-3.5" />
+                <span>Upload Authorization</span>
+              </button>
+            }
+          />
+        ) : (
+          <div className="vx-table-wrap">
+            <table className="w-full text-[13px] text-left">
+              <thead className="vx-thead">
                 <tr>
                   <SortableTh label="Title" sortKey="title" sort={authSort} onSort={toggleAuthSort} />
                   <SortableTh label="Type" sortKey="authorization_type" sort={authSort} onSort={toggleAuthSort} />
-                  <SortableTh label="Signatory" sortKey="authorized_by_name" sort={authSort} onSort={toggleAuthSort} />
-                  <SortableTh label="Access" sortKey="permitted_access_level" sort={authSort} onSort={toggleAuthSort} />
+                  <SortableTh label="Authorized By" sortKey="authorized_by_name" sort={authSort} onSort={toggleAuthSort} />
+                  <SortableTh label="Access Level" sortKey="permitted_access_level" sort={authSort} onSort={toggleAuthSort} />
                   <SortableTh label="Status" sortKey="status" sort={authSort} onSort={toggleAuthSort} />
-                  <th className="px-4 py-3">Actions</th>
+                  <th className="px-3.5 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedAuths.map((a) => (
-                  <tr key={a.id} className="border-b border-slate-100 dark:border-slate-800/60">
-                    <td className="px-4 py-3 font-medium">{a.title}</td>
-                    <td className="px-4 py-3">{a.authorization_type}</td>
-                    <td className="px-4 py-3">{a.authorized_by_name}</td>
-                    <td className="px-4 py-3 capitalize">{a.permitted_access_level.replace("_", " ")}</td>
-                    <td className="px-4 py-3 capitalize">{a.status}</td>
-                    <td className="px-4 py-3 flex gap-2">
-                      {a.status === "uploaded" && (
-                        <button
-                          type="button"
-                          onClick={() => void handleApproveAuth(a.id)}
-                          className="rounded bg-emerald-600 px-2.5 py-1 text-xs text-white hover:bg-emerald-500"
-                        >
+                  <tr key={a.id} className="vx-tr">
+                    <td className="px-3.5 py-2.5 font-medium">{a.title}</td>
+                    <td className="px-3.5 py-2.5">{a.authorization_type}</td>
+                    <td className="px-3.5 py-2.5">{a.authorized_by_name}</td>
+                    <td className="px-3.5 py-2.5 capitalize">{a.permitted_access_level.replace(/_/g, " ")}</td>
+                    <td className="px-3.5 py-2.5"><StatusBadge value={a.status} /></td>
+                    <td className="px-3.5 py-2.5 text-right space-x-1.5">
+                      {a.status !== "approved" && (
+                        <button type="button" onClick={() => void handleApproveAuth(a.id)} className="vx-btn-success-solid">
                           Approve
                         </button>
                       )}
                       {a.status !== "revoked" && (
-                        <button
-                          type="button"
-                          onClick={() => void handleRevokeAuth(a.id)}
-                          className="rounded border border-red-400 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/10"
-                        >
+                        <button type="button" onClick={() => setRevokeTarget(a)} className="vx-btn-danger-outline">
                           Revoke
                         </button>
                       )}
@@ -349,8 +366,140 @@ export default function ClientDetailPage() {
               </tbody>
             </table>
           </div>
+        )
+      ) : systems.length === 0 ? (
+        <EmptyState
+          title="No connected systems for this client"
+          description="Connect an ERP, CRM, or database under Connected Systems."
+          action={<Link href="/systems" className="vx-btn-primary">Go to Connected Systems</Link>}
+        />
+      ) : (
+        <div className="vx-table-wrap">
+          <table className="w-full text-[13px] text-left">
+            <thead className="vx-thead">
+              <tr>
+                <th className="px-3.5 py-2.5">System</th>
+                <th className="px-3.5 py-2.5">Type</th>
+                <th className="px-3.5 py-2.5">Hosting</th>
+                <th className="px-3.5 py-2.5">Status</th>
+                <th className="px-3.5 py-2.5 text-right">Audit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {systems.map((s) => (
+                <tr key={s.id} className="vx-tr">
+                  <td className="px-3.5 py-2.5 font-medium">{s.name}</td>
+                  <td className="px-3.5 py-2.5 uppercase text-xs">{s.system_type}</td>
+                  <td className="px-3.5 py-2.5 capitalize">{s.hosting_model.replace(/_/g, " ")}</td>
+                  <td className="px-3.5 py-2.5"><StatusBadge value={s.status} /></td>
+                  <td className="px-3.5 py-2.5 text-right">
+                    <Link href={`/systems/${s.id}`} className="vx-btn-accent-outline inline-flex items-center gap-1">
+                      <span>Open Audit</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
+
+      <Drawer
+        open={contactDrawerOpen}
+        onClose={() => !submitting && setContactDrawerOpen(false)}
+        title="Add Client Contact"
+        subtitle={client ? client.company_name : undefined}
+        footer={
+          <>
+            <button type="button" onClick={() => setContactDrawerOpen(false)} disabled={submitting} className="vx-btn-secondary">Cancel</button>
+            <button type="submit" form="add-contact-form" disabled={submitting} className="vx-btn-primary">
+              {submitting ? "Saving..." : "Save Contact"}
+            </button>
+          </>
+        }
+      >
+        <form id="add-contact-form" onSubmit={handleAddContact} className="space-y-4">
+          <div>
+            <label htmlFor="ct-type" className="block text-xs font-medium text-slate-700 mb-1">Contact Type</label>
+            <select id="ct-type" value={contactType} onChange={(e) => setContactType(e.target.value)} className="vx-input">
+              <option value="primary">Primary</option>
+              <option value="technical">Technical</option>
+              <option value="it_admin">IT Admin</option>
+              <option value="security">Security</option>
+              <option value="management">Management</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="ct-name" className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
+            <input id="ct-name" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="ct-title" className="block text-xs font-medium text-slate-700 mb-1">Title</label>
+            <input id="ct-title" placeholder="e.g. CISO" value={contactTitle} onChange={(e) => setContactTitle(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="ct-email" className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+            <input id="ct-email" type="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="ct-phone" className="block text-xs font-medium text-slate-700 mb-1">Phone</label>
+            <input id="ct-phone" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="vx-input" />
+          </div>
+        </form>
+      </Drawer>
+
+      <Drawer
+        open={authDrawerOpen}
+        onClose={() => !submitting && setAuthDrawerOpen(false)}
+        title="Upload Authorization"
+        subtitle={client ? client.company_name : undefined}
+        footer={
+          <>
+            <button type="button" onClick={() => setAuthDrawerOpen(false)} disabled={submitting} className="vx-btn-secondary">Cancel</button>
+            <button type="submit" form="add-auth-form" disabled={submitting} className="vx-btn-primary">
+              {submitting ? "Uploading..." : "Upload Authorization"}
+            </button>
+          </>
+        }
+      >
+        <form id="add-auth-form" onSubmit={handleUploadAuth} className="space-y-4">
+          <div>
+            <label htmlFor="au-type" className="block text-xs font-medium text-slate-700 mb-1">Authorization Type</label>
+            <input id="au-type" required value={authType} onChange={(e) => setAuthType(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="au-title" className="block text-xs font-medium text-slate-700 mb-1">Document Title *</label>
+            <input id="au-title" required placeholder="e.g. FY26 Audit Authorization" value={authTitle} onChange={(e) => setAuthTitle(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="au-by" className="block text-xs font-medium text-slate-700 mb-1">Authorized By *</label>
+            <input id="au-by" required placeholder="Signatory Name" value={authByName} onChange={(e) => setAuthByName(e.target.value)} className="vx-input" />
+          </div>
+          <div>
+            <label htmlFor="au-level" className="block text-xs font-medium text-slate-700 mb-1">Access Level</label>
+            <select id="au-level" value={accessLevel} onChange={(e) => setAccessLevel(e.target.value)} className="vx-input">
+              <option value="read_only">Read Only</option>
+              <option value="elevated_read">Elevated Read</option>
+              <option value="administrator">Administrator</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="au-file" className="block text-xs font-medium text-slate-700 mb-1">Signed Document (optional)</label>
+            <input id="au-file" type="file" onChange={(e) => setAuthFile(e.target.files?.[0] ?? null)} className="vx-input text-xs" />
+          </div>
+        </form>
+      </Drawer>
+
+      <ConfirmDialog
+        open={Boolean(revokeTarget)}
+        title="Revoke Authorization"
+        description={revokeTarget ? `Revoke "${revokeTarget.title}"?` : ""}
+        confirmLabel="Revoke"
+        busy={submitting}
+        onConfirm={() => void confirmRevokeAuth()}
+        onCancel={() => setRevokeTarget(null)}
+      />
     </div>
   );
 }

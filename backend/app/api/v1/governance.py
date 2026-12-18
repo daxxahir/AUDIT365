@@ -42,6 +42,25 @@ class LegalHoldRequest(BaseModel):
     reason: str = Field(min_length=3)
 
 
+@router.get("/retention/policies")
+def list_retention_policies(
+    _: InternalUser = Depends(require_permission("settings.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = db.scalars(select(RetentionPolicy).order_by(RetentionPolicy.created_at.desc())).all()
+    return [
+        {
+            "id": str(p.id),
+            "client_id": str(p.client_id),
+            "engagement_id": str(p.engagement_id) if p.engagement_id else None,
+            "event_retention_days": p.event_retention_days,
+            "evidence_retention_days": p.evidence_retention_days,
+            "created_at": p.created_at.isoformat(),
+        }
+        for p in rows
+    ]
+
+
 @router.post("/retention/policies", status_code=status.HTTP_201_CREATED)
 def set_retention_policy(
     payload: RetentionPolicyRequest,
@@ -54,6 +73,39 @@ def set_retention_policy(
     db.commit()
     db.refresh(pol)
     return {"id": str(pol.id), "event_retention_days": pol.event_retention_days, "evidence_retention_days": pol.evidence_retention_days}
+
+
+@router.get("/retention/legal-holds")
+def list_legal_holds(
+    _: InternalUser = Depends(require_permission("settings.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = db.scalars(select(LegalHold).order_by(LegalHold.created_at.desc())).all()
+    return [
+        {
+            "id": str(h.id),
+            "client_id": str(h.client_id),
+            "engagement_id": str(h.engagement_id) if h.engagement_id else None,
+            "reason": h.reason,
+            "active": h.active,
+            "created_at": h.created_at.isoformat(),
+        }
+        for h in rows
+    ]
+
+
+@router.patch("/retention/legal-holds/{hold_id}/release")
+def release_legal_hold(
+    hold_id: uuid.UUID,
+    _: InternalUser = Depends(require_permission("settings.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    hold = db.get(LegalHold, hold_id)
+    if not hold:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal hold not found")
+    hold.active = False
+    db.commit()
+    return {"id": str(hold.id), "active": hold.active}
 
 
 @router.post("/retention/legal-holds", status_code=status.HTTP_201_CREATED)
@@ -88,6 +140,26 @@ def delete_evidence_with_retention_check(
     db.delete(ev)
     db.commit()
     return {"deleted": True}
+
+
+@router.get("/backup/checkpoints")
+def list_backup_checkpoints(
+    _: InternalUser = Depends(require_permission("settings.read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = db.scalars(select(BackupRecord).order_by(BackupRecord.created_at.desc()).limit(50)).all()
+    return [
+        {
+            "id": str(b.id),
+            "backup_type": b.backup_type,
+            "storage_path": b.storage_path,
+            "sha256_hash": b.sha256_hash,
+            "size_bytes": b.size_bytes,
+            "verified": b.verified,
+            "created_at": b.created_at.isoformat(),
+        }
+        for b in rows
+    ]
 
 
 @router.post("/backup/checkpoints", status_code=status.HTTP_201_CREATED)
@@ -314,6 +386,23 @@ def scan_anomalies(
         db.commit()
         for det in touched:
             db.refresh(det)
+        try:
+            from app.services.realtime_alerts import create_alert_and_notify
+
+            for det in touched:
+                create_alert_and_notify(
+                    db,
+                    system=system,
+                    rule_code=det.rule_code,
+                    severity=det.risk_level,
+                    title=f"{det.rule_code.replace('_', ' ').title()} on {system.name}",
+                    message=det.explanation,
+                    dedup_key=f"anomaly-{det.id}",
+                    related_event_ids=det.related_event_ids or [],
+                    metadata={"anomaly_id": str(det.id), "score": det.score},
+                )
+        except Exception:
+            pass
     created = [_serialize_anomaly(det) for det in touched]
 
     return {"anomalies_detected": len(created), "anomalies": created}

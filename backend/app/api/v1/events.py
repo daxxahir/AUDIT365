@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -43,8 +43,11 @@ def ingest_event_batch(
 @router.get("/events", response_model=list[AuditEventOut])
 def query_events(
     system_id: uuid.UUID | None = None,
+    client_id: uuid.UUID | None = None,
     event_category: str | None = None,
     change_operation_id: str | None = None,
+    q: str | None = None,
+    offset: int = Query(default=0, ge=0),
     limit: int | None = Query(default=None, ge=0),
     user: InternalUser = Depends(require_permission("audit_events.read")),
     db: Session = Depends(get_db),
@@ -58,15 +61,32 @@ def query_events(
         if not eng_ids:
             return []
         stmt = stmt.where(AuditEvent.engagement_id.in_(eng_ids))
+    if client_id:
+        stmt = stmt.where(AuditEvent.client_id == client_id)
     if event_category:
         stmt = stmt.where(AuditEvent.event_category == event_category)
     if change_operation_id:
         stmt = stmt.where(AuditEvent.change_operation_id == change_operation_id)
+    if q and q.strip():
+        like_pat = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                AuditEvent.event_type.ilike(like_pat),
+                AuditEvent.event_category.ilike(like_pat),
+                AuditEvent.actor_name.ilike(like_pat),
+                AuditEvent.actor_id.ilike(like_pat),
+                AuditEvent.component_name.ilike(like_pat),
+                AuditEvent.record_id.ilike(like_pat),
+                AuditEvent.field_name.ilike(like_pat),
+            )
+        )
 
     ordered = stmt.order_by(
         func.coalesce(AuditEvent.occurred_at, AuditEvent.observed_at).desc(),
         AuditEvent.sequence_no.desc(),
     )
+    if offset > 0:
+        ordered = ordered.offset(offset)
     if limit is not None and limit > 0:
         ordered = ordered.limit(limit)
     rows = db.scalars(ordered).all()

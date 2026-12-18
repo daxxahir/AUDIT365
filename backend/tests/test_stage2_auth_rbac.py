@@ -84,7 +84,7 @@ def test_rbac_permission_enforcement_and_access_logs() -> None:
             "email": "auditor@veridox.internal",
             "display_name": "Jane Auditor",
             "password": "AuditorPass!2026#",
-            "role_names": ["Auditor"],
+            "role_names": ["Admin"],
         },
     )
     assert u_resp.status_code == 201, u_resp.text

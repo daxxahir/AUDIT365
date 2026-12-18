@@ -44,7 +44,7 @@ def test_rbac_and_client_access_functions() -> None:
         db.flush()
 
         super_role = db.scalar(select(Role).where(Role.name == "Super Admin"))
-        auditor_role = db.scalar(select(Role).where(Role.name == "Auditor"))
+        auditor_role = db.scalar(select(Role).where(Role.name == "Admin"))
         assert super_role is not None and auditor_role is not None
         db.add(UserRole(user_id=admin.id, role_id=super_role.id))
         db.add(UserRole(user_id=auditor.id, role_id=auditor_role.id))
@@ -63,7 +63,7 @@ def test_rbac_and_client_access_functions() -> None:
 
         # Role with 0 permissions still returns role name
         roles, perms = get_user_roles_and_permissions(db, auditor.id)
-        assert "Auditor" in roles and "EmptyRole" in roles
+        assert "Admin" in roles and "EmptyRole" in roles
         assert "clients.read" in perms
 
         # Non-existent user returns empty

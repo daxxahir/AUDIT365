@@ -92,7 +92,7 @@ export function SortableTh<K extends string = string>({
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className="inline-flex items-center gap-1.5 uppercase tracking-wide hover:text-slate-900 dark:hover:text-slate-200 transition-colors select-none"
+        className="inline-flex cursor-pointer items-center gap-1.5 uppercase tracking-wide hover:text-slate-900 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded transition-colors select-none"
       >
         <span>{label}</span>
         {active ? (

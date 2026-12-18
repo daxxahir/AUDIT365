@@ -1,8 +1,24 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ShieldAlert } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  ExternalLink,
+  FileSearch,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+} from "lucide-react";
+import { AlertBanner } from "@/components/AlertBanner";
+import { Drawer } from "@/components/Drawer";
+import { EmptyState, LoadingState } from "@/components/EmptyState";
+import { PageHeader } from "@/components/PageHeader";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
 import { apiFetch } from "@/services/api";
@@ -38,23 +54,66 @@ interface EventItem {
 }
 
 function getEventSortValue(ev: EventItem, key: "when" | "event_category") {
-  if (key === "when") {
-    return new Date(ev.occurred_at || ev.observed_at).getTime();
-  }
+  if (key === "when") return new Date(ev.occurred_at || ev.observed_at).getTime();
   return ev.event_category;
 }
 
 export default function EventsPage() {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<EventQuickFilter>("all");
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
+  const [livePaused, setLivePaused] = useState(false);
+  const [pendingNewCount, setPendingNewCount] = useState(0);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [findingCreatedMsg, setFindingCreatedMsg] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(35);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const loadAll = useCallback(async (opts?: { q?: string; category?: string; clientId?: string }) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ limit: "250" });
+      if (opts?.q?.trim()) params.set("q", opts.q.trim());
+      if (opts?.category && opts.category !== "all") params.set("event_category", opts.category);
+      if (opts?.clientId && opts.clientId !== "all") params.set("client_id", opts.clientId);
+
+      const [evs, anoms] = await Promise.all([
+        apiFetch<EventItem[]>(`/events?${params.toString()}`),
+        apiFetch<AnomalyItem[]>("/anomalies").catch(() => [] as AnomalyItem[]),
+      ]);
+      setEvents(evs);
+      setAnomalies(anoms);
+      setPendingNewCount(0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load events");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll({ q: search, category: categoryFilter, clientId: clientFilter });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categoryFilter, clientFilter]);
+
+  useEffect(() => {
+    function onLiveAlert() {
+      if (livePaused) {
+        setPendingNewCount((c) => c + 1);
+      } else {
+        void loadAll({ q: search, category: categoryFilter, clientId: clientFilter });
+      }
+    }
+    window.addEventListener("veridox-auth-changed", onLiveAlert);
+    return () => window.removeEventListener("veridox-auth-changed", onLiveAlert);
+  }, [livePaused, loadAll, search, categoryFilter, clientFilter]);
 
   const categories = useMemo(
     () => Array.from(new Set(events.map((e) => e.event_category))).sort(),
@@ -64,274 +123,350 @@ export default function EventsPage() {
   const filteredEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
     return events.filter((ev) => {
-      if (clientFilter !== "all" && ev.client_id !== clientFilter) return false;
       if (!matchesEventQuickFilter(ev, quickFilter)) return false;
-      if (categoryFilter !== "all" && ev.event_category !== categoryFilter) return false;
       if (q) {
         const hay = `${ev.event_category} ${ev.event_type} ${ev.actor_name || ""} ${ev.actor_id || ""} ${ev.component_name || ""} ${ev.record_id || ""} ${ev.field_name || ""} ${JSON.stringify(ev.metadata || {})}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [events, clientFilter, quickFilter, categoryFilter, search]);
+  }, [events, quickFilter, search]);
 
   const { sort, toggleSort, sortedItems } = useTableSort(filteredEvents, getEventSortValue, {
     defaultSort: { key: "when", direction: "desc" },
     onSortChange: () => setPage(0),
   });
 
-  async function loadAll() {
+  const selectedIndex = useMemo(
+    () => (selectedId ? sortedItems.findIndex((e) => e.id === selectedId) : -1),
+    [sortedItems, selectedId],
+  );
+  const selectedEvent = selectedIndex >= 0 ? sortedItems[selectedIndex] : null;
+
+  function copyValue(key: string, val: string) {
+    void navigator.clipboard?.writeText(val);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  }
+
+  async function createFindingFromEvent(ev: EventItem) {
+    setFindingCreatedMsg(null);
     setError(null);
     try {
-      const [evs, anoms] = await Promise.all([
-        apiFetch<EventItem[]>("/events"),
-        apiFetch<AnomalyItem[]>("/anomalies").catch(() => [] as AnomalyItem[]),
-      ]);
-      setEvents(evs);
-      setAnomalies(anoms);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load events");
-    }
-  }
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const cid = params.get("client_id");
-      const cat = params.get("category");
-      const fld = params.get("field");
-      if (cid) setClientFilter(cid);
-      if (cat) setCategoryFilter(cat);
-      if (fld) setSearch(fld);
-    }
-    void loadAll();
-  }, []);
-
-  async function reviewAnomaly(id: string, feedback_status: AnomalyItem["feedback_status"]) {
-    try {
-      const updated = await apiFetch<AnomalyItem>(`/anomalies/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ feedback_status }),
+      await apiFetch("/findings", {
+        method: "POST",
+        body: JSON.stringify({
+          system_id: ev.system_id,
+          title: `Investigate ${ev.event_type} on ${ev.component_name || "system"}`,
+          description: `Created from audit event #${ev.sequence_no} (${ev.id}). Actor: ${ev.actor_name || ev.actor_id || "unknown"}.`,
+          category: "security",
+          severity: isSuspiciousEvent(ev) ? "high" : "medium",
+          related_event_ids: [ev.id],
+        }),
       });
-      setAnomalies((prev) =>
-        feedback_status === "resolved"
-          ? prev.filter((a) => a.id !== id)
-          : prev.map((a) => (a.id === id ? updated : a)),
-      );
+      setFindingCreatedMsg("Finding created from this audit event.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update anomaly status");
+      setError(err instanceof Error ? err.message : "Failed to create finding");
     }
   }
 
-  const unreviewedAnomalies = anomalies.filter((a) => a.feedback_status === "unreviewed");
-  const suspiciousCount = useMemo(() => events.filter(isSuspiciousEvent).length, [events]);
+  function exportCsv() {
+    const header = ["Sequence", "Timestamp", "Category", "Type", "Actor", "Component", "Record", "Old", "New", "Hash"];
+    const rows = sortedItems.slice(0, 500).map((e) => [
+      e.sequence_no,
+      e.occurred_at || e.observed_at,
+      e.event_category,
+      e.event_type,
+      e.actor_name || e.actor_id || "",
+      e.component_name || "",
+      e.record_id || "",
+      formatAuditValue(e.old_value),
+      formatAuditValue(e.new_value),
+      e.integrity_hash,
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `veridox-audit-events-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
-    <div className="space-y-6 max-w-6xl">
-      <div>
-        <h1 className="text-2xl font-bold">All Detailed Audit Logs</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Individual audit events are immutable to preserve SHA-256 hash-chain integrity. To remove test events, delete the connected system under Connected Systems.
-        </p>
-      </div>
-      {error && <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
+    <div className="space-y-4">
+      <PageHeader
+        title="Audit Events Investigation"
+        subtitle="Hash-chained immutable audit log explorer with contextual inspection, raw JSON payloads, and finding escalation."
+        actions={
+          <>
+            {pendingNewCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void loadAll({ q: search, category: categoryFilter, clientId: clientFilter })}
+                className="vx-btn-accent-outline"
+              >
+                {pendingNewCount} new event(s) — Load
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setLivePaused((p) => !p)}
+              className="vx-btn-secondary"
+              title={livePaused ? "Resume live updates" : "Pause live updates while investigating"}
+            >
+              {livePaused ? <Play className="h-3.5 w-3.5 text-[#0F766E]" /> : <Pause className="h-3.5 w-3.5" />}
+              <span>{livePaused ? "Resume Live" : "Pause Live"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadAll({ q: search, category: categoryFilter, clientId: clientFilter })}
+              className="vx-btn-secondary"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Refresh</span>
+            </button>
+            <button type="button" onClick={exportCsv} className="vx-btn-secondary">
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </button>
+          </>
+        }
+      />
 
-      {unreviewedAnomalies.length > 0 && (
-        <div className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-semibold text-sm text-amber-800 dark:text-amber-300">
-              <ShieldAlert className="h-4 w-4" />
-              <span>{unreviewedAnomalies.length} Unreviewed Suspicious Activity Alert(s)</span>
-            </div>
-          </div>
-          <div className="space-y-2">
-            {unreviewedAnomalies.map((a) => (
-              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-500/20 bg-white dark:bg-slate-900/80 px-3 py-2 text-xs">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300 px-1.5 py-0.5 uppercase font-mono text-[10px] font-semibold">
-                      {a.risk_level}
-                    </span>
-                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{a.rule_code}</span>
-                    <Link href={`/systems/${a.system_id}`} className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium">
-                      Open System
-                    </Link>
-                  </div>
-                  <div className="text-slate-600 dark:text-slate-300">{a.explanation}</div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void reviewAnomaly(a.id, "confirmed_suspicious")}
-                    className="rounded border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-transparent px-2 py-1 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/10 font-medium"
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
+      {findingCreatedMsg && <AlertBanner variant="success">{findingCreatedMsg}</AlertBanner>}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void loadAll({ q: search, category: categoryFilter, clientId: clientFilter });
+        }}
+        className="vx-card p-3 flex flex-wrap items-center gap-2"
+      >
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+          <input
+            type="text"
+            placeholder="Search event type, actor, component, record ID, field..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="vx-input pl-8"
+          />
+        </div>
+        <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="vx-input w-auto min-w-[160px]">
+          <option value="all">All Categories</option>
+          {categories.map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+        </select>
+        <select value={quickFilter} onChange={(e) => setQuickFilter(e.target.value as EventQuickFilter)} className="vx-input w-auto min-w-[150px]">
+          <option value="all">All Events</option>
+          <option value="suspicious">Suspicious Only</option>
+          <option value="failed_logins">Failed Logins</option>
+        </select>
+        <button type="submit" className="vx-btn-primary h-9">Search</button>
+        {(search || categoryFilter !== "all" || quickFilter !== "all" || clientFilter !== "all") && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch("");
+              setCategoryFilter("all");
+              setQuickFilter("all");
+              setClientFilter("all");
+              void loadAll({});
+            }}
+            className="vx-btn-secondary"
+          >
+            Reset
+          </button>
+        )}
+      </form>
+
+      <PaginationBar total={sortedItems.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
+
+      {loading ? (
+        <LoadingState label="Loading audit events..." />
+      ) : sortedItems.length === 0 ? (
+        <EmptyState
+          icon={<FileSearch className="h-7 w-7" />}
+          title="No audit events found"
+          description="Try broadening your search filters or syncing a connected system."
+        />
+      ) : (
+        <div className="vx-table-wrap">
+          <table className="w-full text-[13px] text-left">
+            <thead className="vx-thead">
+              <tr>
+                <th className="px-3 py-2">#</th>
+                <SortableTh label="Category / Type" sortKey="event_category" sort={sort} onSort={toggleSort} />
+                <th className="px-3 py-2">Actor</th>
+                <th className="px-3 py-2">Component / Record</th>
+                <th className="px-3 py-2">Change (Old → New)</th>
+                <SortableTh label="When" sortKey="when" sort={sort} onSort={toggleSort} />
+              </tr>
+            </thead>
+            <tbody>
+              {sortedItems.slice(page * pageSize, (page + 1) * pageSize).map((ev) => {
+                const suspicious = isSuspiciousEvent(ev);
+                const failedLogin = isFailedLoginEvent(ev);
+                const active = selectedId === ev.id;
+                return (
+                  <tr
+                    key={ev.id}
+                    onClick={() => setSelectedId(ev.id)}
+                    className={`vx-tr cursor-pointer ${active ? "bg-[#F1F5F9]" : ""}`}
                   >
-                    Confirm Suspicious
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void reviewAnomaly(a.id, "false_positive")}
-                    className="rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-transparent px-2 py-1 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
-                  >
-                    False Positive
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void reviewAnomaly(a.id, "resolved")}
-                    className="rounded border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-transparent px-2 py-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/10 font-medium"
-                  >
-                    Resolve
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+                    <td className="px-3 py-2 font-mono text-xs text-slate-500 tabular-nums">{ev.sequence_no}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-1.5 font-medium text-slate-900">
+                        {(suspicious || failedLogin) && <ShieldAlert className="h-3.5 w-3.5 text-amber-600 shrink-0" />}
+                        <span>{ev.event_type}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">{ev.event_category}</div>
+                    </td>
+                    <td className="px-3 py-2 text-xs text-slate-700 max-w-[160px] truncate">{ev.actor_name || ev.actor_id || "—"}</td>
+                    <td className="px-3 py-2 max-w-[180px]">
+                      <div className="text-xs text-slate-800 truncate">{ev.component_name || "—"}</div>
+                      {ev.record_id && <div className="text-[11px] font-mono text-slate-500 truncate">{ev.record_id}</div>}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px] max-w-[220px] truncate">
+                      <span className="text-slate-500">{formatAuditValue(ev.old_value)}</span>
+                      <span className="mx-1 text-slate-400">→</span>
+                      <span className="text-[#0F766E] font-medium">{formatAuditValue(ev.new_value)}</span>
+                    </td>
+                    <td className="px-3 py-2 text-xs text-slate-500 whitespace-nowrap tabular-nums">
+                      {new Date(ev.occurred_at || ev.observed_at).toLocaleString()}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
-      <div className="vx-card flex flex-wrap items-center justify-between gap-3 p-3">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          {(
-            [
-              ["all", `All (${events.length})`],
-              ["suspicious", `Suspicious / Security (${suspiciousCount})`],
-              ["failed_logins", `Failed Logins (${events.filter((e) => isFailedLoginEvent(e)).length})`],
-              ["sensitive_changes", `Sensitive Config / DB (${events.filter((e) => matchesEventQuickFilter(e, "sensitive_changes")).length})`],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => {
-                setQuickFilter(key);
-                setPage(0);
-              }}
-              className={`rounded-lg px-2.5 py-1.5 font-medium transition-colors ${
-                quickFilter === key
-                  ? key === "suspicious" || key === "failed_logins"
-                    ? "bg-red-600 text-white shadow-sm"
-                    : "bg-indigo-600 text-white shadow-sm"
-                  : "border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {clientFilter !== "all" && (
-            <button
-              type="button"
-              onClick={() => {
-                setClientFilter("all");
-                setPage(0);
-              }}
-              className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs text-indigo-400 hover:bg-indigo-500/20"
-            >
-              Client filtered · Clear
-            </button>
-          )}
-          <select
-            value={categoryFilter}
-            onChange={(e) => {
-              setCategoryFilter(e.target.value);
-              setPage(0);
-            }}
-            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-          >
-            <option value="all">All Categories</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(0);
-            }}
-            placeholder="Search actor, record, field..."
-            className="w-56 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
-          />
-        </div>
-      </div>
+      <Drawer
+        open={Boolean(selectedEvent)}
+        onClose={() => setSelectedId(null)}
+        title={selectedEvent ? `Event #${selectedEvent.sequence_no} — ${selectedEvent.event_type}` : "Event Details"}
+        subtitle={selectedEvent ? `${selectedEvent.event_category} · ${selectedEvent.event_source}` : undefined}
+        widthClass="max-w-xl"
+        footer={
+          selectedEvent && (
+            <div className="w-full flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={selectedIndex <= 0}
+                  onClick={() => setSelectedId(sortedItems[selectedIndex - 1].id)}
+                  className="vx-btn-secondary"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIndex >= sortedItems.length - 1}
+                  onClick={() => setSelectedId(sortedItems[selectedIndex + 1].id)}
+                  className="vx-btn-secondary"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => void createFindingFromEvent(selectedEvent)}
+                className="vx-btn-primary h-8 text-xs"
+              >
+                Create Finding
+              </button>
+            </div>
+          )
+        }
+      >
+        {selectedEvent && (
+          <div className="space-y-4 text-[13px]">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
+              <div>
+                <div className="text-slate-500">Actor</div>
+                <div className="font-medium text-slate-900 mt-0.5">{selectedEvent.actor_name || selectedEvent.actor_id || "Unknown"}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">Occurred At</div>
+                <div className="font-medium text-slate-900 mt-0.5 tabular-nums">
+                  {new Date(selectedEvent.occurred_at || selectedEvent.observed_at).toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Component / Record</div>
+                <div className="font-medium text-slate-900 mt-0.5">{selectedEvent.component_name || "—"} {selectedEvent.record_id ? `(${selectedEvent.record_id})` : ""}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">Field / Property</div>
+                <div className="font-mono text-slate-900 mt-0.5">{selectedEvent.field_name || selectedEvent.property_name || "—"}</div>
+              </div>
+            </div>
 
-      <PaginationBar total={sortedItems.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-        <table className="w-full text-sm text-left">
-          <thead className="border-b border-slate-200 dark:border-slate-800 text-xs uppercase text-slate-500">
-            <tr>
-              <SortableTh label="When" sortKey="when" sort={sort} onSort={toggleSort} />
-              <SortableTh label="Category" sortKey="event_category" sort={sort} onSort={toggleSort} />
-              <th className="px-4 py-3">Who</th>
-              <th className="px-4 py-3">Document / Record</th>
-              <th className="px-4 py-3">Field</th>
-              <th className="px-4 py-3">Old → New</th>
-              <th className="px-4 py-3">Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sortedItems.slice(page * pageSize, (page + 1) * pageSize).map((ev) => {
-              const suspicious = isSuspiciousEvent(ev);
-              const failedLogin = isFailedLoginEvent(ev);
-              return (
-              <React.Fragment key={ev.id}>
-                <tr className={`border-b border-slate-100 dark:border-slate-800/60 text-xs ${suspicious ? "bg-red-500/5" : ""}`}>
-                  <td className="px-4 py-3 text-slate-500 whitespace-nowrap tabular-nums">{new Date(ev.occurred_at || ev.observed_at).toLocaleString()}</td>
-                  <td className="px-4 py-3 font-medium">
-                    <div className="flex items-center gap-1.5">
-                      <span>{ev.event_category}</span>
-                      {suspicious && (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-400 px-1.5 py-0.5 text-[10px] font-medium">
-                          <AlertTriangle className="h-2.5 w-2.5" />
-                          {failedLogin ? "Failed Login" : "Review"}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 max-w-[160px] truncate" title={ev.actor_name || ev.actor_id || "Unknown"}>{ev.actor_name || ev.actor_id || "Unknown"}</td>
-                  <td className="px-4 py-3 max-w-[180px] truncate" title={`${ev.component_name || "—"}${ev.record_id ? ` / ${ev.record_id}` : ""}`}>
-                    {ev.component_name || "—"}
-                    {ev.record_id ? ` / ${ev.record_id}` : ""}
-                  </td>
-                  <td className="px-4 py-3 font-mono max-w-[140px] truncate" title={ev.field_name || ev.property_name || "—"}>{ev.field_name || ev.property_name || "—"}</td>
-                  <td className="px-4 py-3 font-mono max-w-[220px] truncate" title={`${formatAuditValue(ev.old_value, 120)} → ${formatAuditValue(ev.new_value, 120)}`}>
-                    {ev.old_value !== null || ev.new_value !== null ? (
-                      <>
-                        <span className="text-slate-500">{formatAuditValue(ev.old_value, 32)}</span>
-                        <span className="mx-1 text-slate-400">→</span>
-                        <span className="text-emerald-700 dark:text-emerald-400">{formatAuditValue(ev.new_value, 32)}</span>
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedId((prev) => (prev === ev.id ? null : ev.id))}
-                      className="rounded border border-slate-300 dark:border-slate-700 px-2 py-0.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      {expandedId === ev.id ? "Hide" : "View"}
-                    </button>
-                  </td>
-                </tr>
-                {expandedId === ev.id && (
-                  <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800">
-                    <td colSpan={7} className="px-4 py-3 text-xs font-mono space-y-1">
-                      <div>Event ID: {ev.id} | Source: {ev.event_source} | Seq: #{ev.sequence_no}</div>
-                      <div>Integrity Hash: {ev.integrity_hash}</div>
-                      <pre className="whitespace-pre-wrap text-slate-400">{JSON.stringify(ev.metadata, null, 2)}</pre>
-                    </td>
-                  </tr>
-                )}
-              </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+            <div className="rounded-lg border border-[#E2E8F0] p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>Integrity Hash (SHA-256)</span>
+                <button
+                  type="button"
+                  onClick={() => copyValue("hash", selectedEvent.integrity_hash)}
+                  className="inline-flex items-center gap-1 text-[#102B3F] hover:underline"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>{copiedKey === "hash" ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
+              <div className="font-mono text-[11px] break-all text-slate-600">{selectedEvent.integrity_hash}</div>
+            </div>
+
+            <div className="rounded-lg border border-[#E2E8F0] p-3 space-y-1.5">
+              <div className="text-xs font-semibold text-slate-700">Value Change</div>
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div className="rounded bg-[#F8FAFC] p-2 border border-slate-200 break-all">
+                  <div className="text-[10px] text-slate-400 uppercase mb-1">Old</div>
+                  {formatAuditValue(selectedEvent.old_value)}
+                </div>
+                <div className="rounded bg-emerald-50/60 p-2 border border-emerald-200 break-all">
+                  <div className="text-[10px] text-emerald-700 uppercase mb-1">New</div>
+                  {formatAuditValue(selectedEvent.new_value)}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>Raw Metadata JSON</span>
+                <button
+                  type="button"
+                  onClick={() => copyValue("json", JSON.stringify(selectedEvent.metadata || {}, null, 2))}
+                  className="inline-flex items-center gap-1 text-[#102B3F] hover:underline"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>{copiedKey === "json" ? "Copied" : "Copy JSON"}</span>
+                </button>
+              </div>
+              <pre className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] font-mono text-slate-800 overflow-x-auto max-h-64">
+                {JSON.stringify(selectedEvent.metadata || {}, null, 2)}
+              </pre>
+            </div>
+
+            <div className="pt-1">
+              <Link href={`/systems/${selectedEvent.system_id}`} className="inline-flex items-center gap-1 text-xs font-medium text-[#102B3F] hover:underline">
+                <span>Open Connected System</span>
+                <ExternalLink className="h-3 w-3" />
+              </Link>
+            </div>
+          </div>
+        )}
+      </Drawer>
     </div>
   );
 }

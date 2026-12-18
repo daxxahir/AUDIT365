@@ -4,10 +4,13 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Building2,
   ChevronRight,
   FileSearch,
+  FileSpreadsheet,
   FolderKanban,
+  History,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -22,16 +25,43 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { GlobalSearch } from "@/components/GlobalSearch";
+import { KeyboardShortcuts } from "@/components/KeyboardShortcuts";
+import { NotificationCenter } from "@/components/NotificationCenter";
+import { QuickCreateMenu } from "@/components/QuickCreateMenu";
 import { fetchCurrentUser, getStoredTokens, logoutUser, type UserProfile } from "@/services/api";
 
-const NAV_ITEMS = [
-  { label: "Dashboard", href: "/", icon: LayoutDashboard },
-  { label: "Clients", href: "/clients", icon: Building2 },
-  { label: "Engagements", href: "/engagements", icon: FolderKanban },
-  { label: "Connected Systems", href: "/systems", icon: Server },
-  { label: "Audit Events", href: "/events", icon: FileSearch },
-  { label: "Users", href: "/admin/users", icon: Users, perm: "users.read" },
-  { label: "Roles", href: "/admin/roles", icon: Shield, perm: "roles.read" },
+interface NavItem {
+  label: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  perm?: string;
+  group: "Operations" | "Management" | "Administration";
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { label: "Dashboard", href: "/", icon: LayoutDashboard, group: "Operations" },
+  { label: "Audit Events", href: "/events", icon: FileSearch, perm: "audit_events.read", group: "Operations" },
+  { label: "Alerts", href: "/alerts", icon: AlertTriangle, perm: "findings.read", group: "Operations" },
+  { label: "Findings", href: "/findings", icon: ShieldCheck, perm: "findings.read", group: "Operations" },
+  { label: "Clients", href: "/clients", icon: Building2, perm: "clients.read", group: "Management" },
+  { label: "Connected Systems", href: "/systems", icon: Server, perm: "systems.read", group: "Management" },
+  { label: "Reports", href: "/reports", icon: FileSpreadsheet, perm: "findings.read", group: "Management" },
+  { label: "Users", href: "/admin/users", icon: Users, perm: "users.read", group: "Administration" },
+  { label: "Roles", href: "/admin/roles", icon: Shield, perm: "roles.read", group: "Administration" },
+  { label: "Access Logs", href: "/admin/access-logs", icon: History, perm: "settings.read", group: "Administration" },
+];
+
+const ROUTE_PERMS: Array<{ prefix: string; perm: string }> = [
+  { prefix: "/clients", perm: "clients.read" },
+  { prefix: "/systems", perm: "systems.read" },
+  { prefix: "/events", perm: "audit_events.read" },
+  { prefix: "/alerts", perm: "findings.read" },
+  { prefix: "/findings", perm: "findings.read" },
+  { prefix: "/reports", perm: "findings.read" },
+  { prefix: "/admin/users", perm: "users.read" },
+  { prefix: "/admin/roles", perm: "roles.read" },
+  { prefix: "/admin/access-logs", perm: "settings.read" },
 ];
 
 const PUBLIC_PATHS = new Set(["/", "/login"]);
@@ -43,6 +73,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [dark, setDark] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("veridox_theme") === "dark") {
+        setDark(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  function toggleTheme() {
+    setDark((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("veridox_theme", next ? "dark" : "light");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
 
@@ -112,8 +164,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setUserMenuOpen(false);
       }
     }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setUserMenuOpen(false);
+    }
     document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [userMenuOpen]);
 
   function getInitials(name: string): string {
@@ -124,8 +183,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return name.trim().slice(0, 2).toUpperCase() || "U";
   }
 
-  const segments = pathname === "/" ? ["Dashboard"] : pathname.split("/").filter(Boolean);
+  const SEGMENT_LABELS: Record<string, string> = {
+    clients: "Clients",
+    systems: "Connected Systems",
+    events: "Audit Events",
+    alerts: "Alerts",
+    findings: "Findings",
+    reports: "Reports",
+    profile: "Profile",
+    admin: "Administration",
+    users: "Users",
+    roles: "Roles",
+    "access-logs": "Access Logs",
+    login: "Sign In",
+  };
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const rawSegments = pathname === "/" ? [] : pathname.split("/").filter(Boolean);
+  const breadcrumbs =
+    rawSegments.length === 0
+      ? [{ label: "Dashboard", href: "/" }]
+      : rawSegments.map((seg, idx) => ({
+          label: SEGMENT_LABELS[seg] ?? (UUID_RE.test(seg) ? "Details" : seg),
+          href: seg === "admin" ? null : `/${rawSegments.slice(0, idx + 1).join("/")}`,
+        }));
   const visibleNav = NAV_ITEMS.filter((item) => !item.perm || user?.permissions.includes(item.perm));
+  const requiredPerm = ROUTE_PERMS.find((r) => pathname.startsWith(r.prefix))?.perm;
+  const routeDenied = Boolean(authChecked && user && requiredPerm && !user.permissions.includes(requiredPerm));
 
   return (
     <div className={dark ? "dark" : ""}>
@@ -135,7 +218,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         Skip to main content
       </a>
-      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex overflow-x-clip">
+      <div className="min-h-screen bg-[var(--bg)] text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex overflow-x-clip">
         {sidebarOpen && (
           <div
             className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
@@ -145,42 +228,53 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
         <aside
           aria-label="Primary navigation"
-          className={`fixed inset-y-0 left-0 z-40 w-64 flex flex-col transform bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-40 w-56 flex flex-col transform bg-white border-r border-[#E2E8F0] transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
-          <div className="flex h-16 shrink-0 items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800">
-            <Link href="/" className="flex items-center gap-2 font-bold tracking-tight text-lg">
-              <ShieldCheck className="h-6 w-6 text-indigo-500" />
+          <div className="flex h-14 shrink-0 items-center justify-between px-4 border-b border-[#E2E8F0]">
+            <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight text-[15px] text-[#102B3F]">
+              <ShieldCheck className="h-5 w-5 text-[#0F766E]" />
               <span>VERIDOX</span>
             </Link>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              className="lg:hidden p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden p-1 rounded hover:bg-slate-100"
               aria-label="Close navigation"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
-          <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
-            {visibleNav.map((item) => {
-              const Icon = item.icon;
-              const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          <nav className="p-2.5 space-y-3.5 flex-1 overflow-y-auto">
+            {(["Operations", "Management", "Administration"] as const).map((groupName) => {
+              const groupItems = visibleNav.filter((item) => item.group === groupName);
+              if (groupItems.length === 0) return null;
               return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
-                </Link>
+                <div key={groupName} className="space-y-0.5">
+                  <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    {groupName}
+                  </div>
+                  {groupItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        aria-current={active ? "page" : undefined}
+                        className={`flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+                          active
+                            ? "bg-[#102B3F] text-white"
+                            : "text-slate-600 hover:bg-[#F1F5F9] hover:text-slate-900"
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
               );
             })}
           </nav>
@@ -199,7 +293,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setDark((prev) => !prev);
+                    toggleTheme();
                     setUserMenuOpen(false);
                   }}
                   className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60"
@@ -254,7 +348,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => setDark((prev) => !prev)}
+                  onClick={toggleTheme}
                   className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                   aria-label="Toggle theme"
                 >
@@ -266,32 +360,67 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <div className="flex-1 flex flex-col min-w-0">
-          <header className="sticky top-0 z-30 h-16 shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between">
+          <header className="sticky top-0 z-30 h-14 shrink-0 bg-white border-b border-[#E2E8F0] px-4 sm:px-6 flex items-center justify-between">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="lg:hidden p-1.5 -ml-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                 aria-label="Open navigation"
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 min-w-0 truncate">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">VERIDOX</span>
-                {segments.map((seg) => (
-                  <React.Fragment key={seg}>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span className="capitalize font-medium text-slate-900 dark:text-slate-100 truncate">{seg}</span>
-                  </React.Fragment>
-                ))}
+              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] text-slate-500 min-w-0 truncate">
+                <Link href="/" className="font-semibold text-[#102B3F] hover:text-[#0F766E] transition-colors">
+                  VERIDOX
+                </Link>
+                {breadcrumbs.map((crumb, idx) => {
+                  const isLast = idx === breadcrumbs.length - 1;
+                  return (
+                    <React.Fragment key={`${crumb.label}-${idx}`}>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      {isLast || !crumb.href ? (
+                        <span className="font-medium text-slate-900 truncate">{crumb.label}</span>
+                      ) : (
+                        <Link href={crumb.href} className="hover:text-slate-900 transition-colors truncate">
+                          {crumb.label}
+                        </Link>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </nav>
             </div>
 
-            <div className="flex items-center gap-3" />
+            <div className="flex items-center gap-2">
+              <QuickCreateMenu user={user} />
+              <GlobalSearch authenticated={Boolean(user)} />
+              <KeyboardShortcuts authenticated={Boolean(user)} />
+              <NotificationCenter authenticated={Boolean(user)} />
+            </div>
           </header>
 
-          <main id="main-content" className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
-            <div className="mx-auto w-full max-w-7xl">{children}</div>
+          <main id="main-content" className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6">
+            <div className="mx-auto w-full max-w-[1440px]">
+              {routeDenied ? (
+                <div className="vx-card-elevated p-6 sm:p-8 max-w-xl mx-auto mt-8 text-center space-y-3" role="alert">
+                  <div className="mx-auto h-11 w-11 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 flex items-center justify-center">
+                    <Shield className="h-5 w-5 text-amber-700 dark:text-amber-400" />
+                  </div>
+                  <h1 className="text-lg font-bold text-slate-900 dark:text-slate-50">Access Restricted</h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    Your current role does not include the <code className="font-mono text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">{requiredPerm}</code> permission required for this view. Access updates automatically if an administrator grants this permission.
+                  </p>
+                  <div className="pt-2">
+                    <Link href="/" className="vx-btn-primary">
+                      Return to Dashboard
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                children
+              )}
+            </div>
           </main>
         </div>
       </div>

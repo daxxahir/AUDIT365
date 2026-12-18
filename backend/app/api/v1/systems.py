@@ -16,6 +16,12 @@ from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
 from app.connectors.frappe import validate_outbound_url
+from app.connectors.zoho_bigin import (
+    DEFAULT_BIGIN_MODULES,
+    obtain_zoho_access_token,
+    parse_zoho_dt,
+    resolve_zoho_urls,
+)
 from app.core.security import decrypt_connector_secret, encrypt_connector_secret
 from app.database.session import get_db
 from app.engines.event_engine import ingest_events
@@ -23,6 +29,7 @@ from app.models.events import AuditEvent, CollectionCheckpoint
 from app.models.governance import LegalHold
 from app.models.identity import InternalUser
 from app.models.organization import (
+    AuditEngagement,
     ConnectedSystem,
     Connector,
     ConnectorCredential,
@@ -30,6 +37,7 @@ from app.models.organization import (
 )
 from app.permissions.dependencies import record_access_log, require_permission
 from app.permissions.isolation import (
+    assert_client_access,
     assert_engagement_access,
     assert_system_access,
     get_assigned_engagement_ids,
@@ -121,10 +129,34 @@ def register_system(
     user: InternalUser = Depends(require_permission("systems.create")),
     db: Session = Depends(get_db),
 ) -> SystemOut:
-    eng = assert_engagement_access(db, user, payload.engagement_id)
-    if eng.client_id != payload.client_id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Engagement does not belong to specified client")
-    system = ConnectedSystem(**payload.model_dump())
+    assert_client_access(db, user, payload.client_id)
+    engagement_id = payload.engagement_id
+    if engagement_id is not None:
+        eng = assert_engagement_access(db, user, engagement_id)
+        if eng.client_id != payload.client_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Engagement does not belong to specified client")
+    else:
+        eng = db.scalar(
+            select(AuditEngagement)
+            .where(AuditEngagement.client_id == payload.client_id)
+            .order_by(AuditEngagement.created_at.desc())
+            .limit(1)
+        )
+        if not eng:
+            eng = AuditEngagement(
+                client_id=payload.client_id,
+                title="Continuous Monitoring",
+                engagement_type="continuous",
+                status="active",
+                created_by_id=user.id,
+            )
+            db.add(eng)
+            db.flush()
+        engagement_id = eng.id
+
+    data = payload.model_dump()
+    data["engagement_id"] = engagement_id
+    system = ConnectedSystem(**data)
     db.add(system)
     db.commit()
     db.refresh(system)
@@ -377,17 +409,8 @@ def sync_system_logs(
     if not connector:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No connector configured for this system")
 
-    if connector.connector_type not in ("frappe", "rest_api"):
-        return {"synced": 0, "duplicates": 0, "message": f"Live pull is currently implemented for 'frappe' and 'rest_api'; '{connector.connector_type}' uses push/agent ingestion."}
-
-    base_url = (connector.config or {}).get("base_url")
-    if not base_url:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
-
-    try:
-        clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if connector.connector_type not in ("frappe", "rest_api", "zoho_bigin"):
+        return {"synced": 0, "duplicates": 0, "message": f"Live pull is currently implemented for 'frappe', 'rest_api', and 'zoho_bigin'; '{connector.connector_type}' uses push/agent ingestion."}
 
     cred = db.scalar(
         select(ConnectorCredential)
@@ -396,19 +419,100 @@ def sync_system_logs(
         .limit(1)
     )
     headers = {"Accept": "application/json"}
-    if cred:
-        raw_secret = decrypt_connector_secret(cred.encrypted_secret)
-        if ":" in raw_secret:
-            headers["Authorization"] = f"token {raw_secret}"
-        else:
-            headers["Authorization"] = f"Bearer {raw_secret}"
+    raw_secret = decrypt_connector_secret(cred.encrypted_secret) if cred else None
+
+    if connector.connector_type == "zoho_bigin":
+        try:
+            accounts_url, clean_url = resolve_zoho_urls(connector.config)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        token, token_err = obtain_zoho_access_token(db, connector, cred, raw_secret, accounts_url)
+        if token_err or not token:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=token_err or "Zoho authentication failed")
+        headers["Authorization"] = f"Zoho-oauthtoken {token}"
+    else:
+        base_url = (connector.config or {}).get("base_url")
+        if not base_url:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
+
+        try:
+            clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        if raw_secret:
+            if ":" in raw_secret:
+                headers["Authorization"] = f"token {raw_secret}"
+            else:
+                headers["Authorization"] = f"Bearer {raw_secret}"
 
     items: list[EventIngestItem] = []
     warnings: list[str] = []
 
     try:
         with httpx.Client(base_url=clean_url, headers=headers, timeout=20.0, follow_redirects=True) as client:
-            if connector.connector_type == "rest_api":
+            if connector.connector_type == "zoho_bigin":
+                zoho_cp = db.scalar(
+                    select(CollectionCheckpoint).where(
+                        CollectionCheckpoint.system_id == system.id,
+                        CollectionCheckpoint.connector_id == connector.id,
+                        CollectionCheckpoint.checkpoint_type == "zoho_bigin_sync",
+                    )
+                )
+                last_mod_str = zoho_cp.cursor_value if zoho_cp else None
+                req_headers = {"If-Modified-Since": last_mod_str} if last_mod_str else {}
+                max_mod_dt = parse_zoho_dt(last_mod_str)
+
+                for mod_name in DEFAULT_BIGIN_MODULES:
+                    resp = client.get(
+                        f"/bigin/v2/{mod_name}",
+                        params={"fields": "id,Modified_Time,Created_Time,Created_By,Modified_By", "per_page": 200},
+                        headers=req_headers,
+                    )
+                    if resp.status_code == 204:
+                        continue
+                    if resp.status_code != 200:
+                        warnings.append(f"Zoho Bigin {mod_name} returned HTTP {resp.status_code}")
+                        continue
+                    for rec in resp.json().get("data", []) if resp.content else []:
+                        rec_id = rec.get("id")
+                        mod_time_str = rec.get("Modified_Time") or rec.get("Created_Time")
+                        mod_dt = parse_zoho_dt(mod_time_str)
+                        if mod_dt and (max_mod_dt is None or mod_dt > max_mod_dt):
+                            max_mod_dt = mod_dt
+                        actor = rec.get("Modified_By") or rec.get("Created_By") or {}
+                        actor_name = actor.get("name") if isinstance(actor, dict) else None
+                        actor_email = actor.get("email") if isinstance(actor, dict) else None
+                        items.append(
+                            EventIngestItem(
+                                event_type=f"zoho_bigin.{mod_name.lower()}.record_change",
+                                event_category="Application Activity",
+                                event_source="zoho_bigin_sync",
+                                actor_id=str(actor.get("id")) if isinstance(actor, dict) and actor.get("id") else actor_email,
+                                actor_name=actor_name,
+                                actor_email=actor_email,
+                                actor_type="known" if (actor_name or actor_email) else "unknown",
+                                component_type="Zoho Bigin Module",
+                                component_name=mod_name,
+                                record_id=str(rec_id) if rec_id else None,
+                                new_value=mod_time_str,
+                                source_event_id=f"zoho-{mod_name}-{rec_id}-{mod_time_str or 'na'}",
+                                occurred_at=mod_dt,
+                                metadata={"module": mod_name, "record_id": rec_id},
+                            )
+                        )
+                if max_mod_dt is not None:
+                    if not zoho_cp:
+                        zoho_cp = CollectionCheckpoint(
+                            system_id=system.id,
+                            connector_id=connector.id,
+                            checkpoint_type="zoho_bigin_sync",
+                        )
+                        db.add(zoho_cp)
+                    zoho_cp.cursor_value = max_mod_dt.isoformat()
+                    zoho_cp.source_timestamp = max_mod_dt
+                    zoho_cp.updated_at = datetime.now(timezone.utc)
+            elif connector.connector_type == "rest_api":
                 resp = client.get("/")
                 body_hash = hashlib.sha256(resp.content).hexdigest()
                 sec_headers = {

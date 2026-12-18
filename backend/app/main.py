@@ -18,6 +18,8 @@ from app.api.v1.events import router as events_router
 from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
 from app.api.v1.monitoring_engines import router as monitoring_engines_router
+from app.api.v1.notifications import router as notifications_router
+from app.api.v1.reports import router as reports_router
 from app.api.v1.systems import router as systems_router
 from app.api.v1.users import router as users_router
 from app.config.settings import get_settings
@@ -70,6 +72,8 @@ def create_app() -> FastAPI:
     app.include_router(audit_management_router)
     app.include_router(governance_router)
     app.include_router(agents_router)
+    app.include_router(notifications_router)
+    app.include_router(reports_router)
     return app
 
 

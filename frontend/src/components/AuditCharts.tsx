@@ -45,11 +45,11 @@ export function HorizontalBarChart({
   const totalCount = data.reduce((sum, d) => sum + d.count, 0);
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col">
+    <div className="vx-card p-5 flex flex-col">
       <div className="flex items-start justify-between gap-2 mb-4">
         <div>
-          <h2 className="text-base font-semibold">{title}</h2>
-          {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
+          <h2 className="vx-section-title">{title}</h2>
+          {subtitle && <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{subtitle}</p>}
         </div>
         {selectedKey && (
           <button
@@ -96,14 +96,14 @@ export function HorizontalBarChart({
                       {item.label}
                     </span>
                     {item.sublabel && (
-                      <span className="text-[11px] text-slate-400 truncate hidden sm:inline">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate hidden sm:inline">
                         {item.sublabel}
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                    <span className="font-semibold">{item.count.toLocaleString()}</span>
-                    <span className="text-[11px] text-slate-400 w-11 text-right">{sharePct}%</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">{item.count.toLocaleString()}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 w-11 text-right">{sharePct}%</span>
                   </div>
                 </div>
                 <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -119,7 +119,7 @@ export function HorizontalBarChart({
             );
           })}
           {data.length > maxItems && (
-            <div className="pt-1 text-[11px] text-slate-400 text-right">
+            <div className="pt-1 text-[11px] text-slate-500 dark:text-slate-400 text-right">
               Showing top {maxItems} of {data.length} items
             </div>
           )}
@@ -166,11 +166,11 @@ export function CategoryDonutChart({
   });
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col">
+    <div className="vx-card p-5 flex flex-col">
       <div className="flex items-start justify-between gap-2 mb-4">
         <div>
-          <h2 className="text-base font-semibold">{title}</h2>
-          {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
+          <h2 className="vx-section-title">{title}</h2>
+          {subtitle && <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{subtitle}</p>}
         </div>
         {selectedKey && (
           <button
@@ -214,9 +214,19 @@ export function CategoryDonutChart({
                     strokeWidth={isSelected ? 22 : 18}
                     strokeDasharray={`${s.length} ${circumference}`}
                     strokeDashoffset={-s.offset}
-                    className="cursor-pointer transition-all duration-200"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${s.label}: ${s.count.toLocaleString()} (${s.pct}%)`}
+                    aria-pressed={isSelected}
+                    className="cursor-pointer transition-all duration-200 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600"
                     style={{ opacity: dimmed ? 0.35 : 1 }}
                     onClick={() => onSelect(isSelected ? null : s.key)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelect(isSelected ? null : s.key);
+                      }
+                    }}
                   >
                     <title>{`${s.label}: ${s.count.toLocaleString()} (${s.pct}%)`}</title>
                   </circle>
@@ -258,8 +268,8 @@ export function CategoryDonutChart({
                     <span className="font-medium truncate">{s.label}</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                    <span className="font-semibold">{s.count.toLocaleString()}</span>
-                    <span className="text-[11px] text-slate-400 w-11 text-right">{s.pct}%</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">{s.count.toLocaleString()}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 w-11 text-right">{s.pct}%</span>
                   </div>
                 </button>
               );

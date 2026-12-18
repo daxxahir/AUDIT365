@@ -141,6 +141,57 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
   return apiFetch<UserProfile>("/auth/me");
 }
 
+export interface NotificationItem {
+  id: string;
+  user_id: string;
+  alert_id: string | null;
+  system_id: string | null;
+  category: string;
+  severity: "critical" | "high" | "medium" | "low" | "info" | string;
+  title: string;
+  message: string;
+  link_url: string | null;
+  metadata: Record<string, unknown>;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[];
+  unread_count: number;
+}
+
+export async function fetchNotifications(unreadOnly = false): Promise<NotificationListResponse> {
+  return apiFetch<NotificationListResponse>(`/notifications?unread_only=${unreadOnly ? "true" : "false"}&limit=50`);
+}
+
+export async function markNotificationRead(id: string): Promise<NotificationItem> {
+  return apiFetch<NotificationItem>(`/notifications/${id}/read`, { method: "PATCH" });
+}
+
+export async function markAllNotificationsRead(): Promise<{ marked_read: number }> {
+  return apiFetch<{ marked_read: number }>("/notifications/read-all", { method: "POST" });
+}
+
+export async function updateAlertStatus(
+  alertId: string,
+  status: "open" | "acknowledged" | "resolved",
+): Promise<{ id: string; status: string; acknowledged_by_id: string | null; acknowledged_at: string | null }> {
+  return apiFetch(`/alerts/${alertId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function getNotificationStreamUrl(since?: string | null): string | null {
+  const { access } = getStoredTokens();
+  if (!access) return null;
+  const params = new URLSearchParams({ token: access });
+  if (since) params.set("since", since);
+  return `${API_BASE}/notifications/stream?${params.toString()}`;
+}
+
 export async function logoutUser(): Promise<void> {
   const { refresh } = getStoredTokens();
   if (refresh) {

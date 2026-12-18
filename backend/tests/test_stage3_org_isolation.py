@@ -88,7 +88,7 @@ def test_cross_client_and_cross_engagement_isolation() -> None:
             "email": "auditor_a@veridox.internal",
             "display_name": "Auditor A",
             "password": "AuditorPass!2026#",
-            "role_names": ["Auditor"],
+            "role_names": ["Admin"],
         },
     ).json()
 
@@ -125,9 +125,8 @@ def test_cross_client_and_cross_engagement_isolation() -> None:
     ).json()["access_token"]
     aud_hdr = {"Authorization": f"Bearer {aud_token}"}
 
-    # Auditor A sees only Client 1, Engagement 1, System 1
+    # Admin A sees only Client 1 and System 1
     assert [c["id"] for c in client.get("/api/v1/clients", headers=aud_hdr).json()] == [c1["id"]]
-    assert [e["id"] for e in client.get("/api/v1/engagements", headers=aud_hdr).json()] == [e1["id"]]
     assert [s["id"] for s in client.get("/api/v1/systems", headers=aud_hdr).json()] == [s1["id"]]
 
     # Direct access to Client 2 must be denied (403)

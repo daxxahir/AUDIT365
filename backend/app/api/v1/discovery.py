@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
 from app.connectors.frappe import FrappeConnector, validate_outbound_url  # noqa: F401 - ensures registration
+from app.connectors.zoho_bigin import obtain_zoho_access_token, resolve_zoho_urls
 from app.core.security import decrypt_connector_secret
 from app.database.session import get_db
 from app.engines.event_engine import ingest_events
@@ -299,15 +300,6 @@ def discover_system_inventory(
     if not connector:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No connector configured for this system")
 
-    base_url = (connector.config or {}).get("base_url")
-    if not base_url:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
-
-    try:
-        clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-
     cred = db.scalar(
         select(ConnectorCredential)
         .where(ConnectorCredential.connector_id == connector.id, ConnectorCredential.revoked_at.is_(None))
@@ -315,9 +307,29 @@ def discover_system_inventory(
         .limit(1)
     )
     headers = {"Accept": "application/json"}
-    if cred:
-        secret = decrypt_connector_secret(cred.encrypted_secret)
-        headers["Authorization"] = f"token {secret}" if ":" in secret else f"Bearer {secret}"
+    raw_secret = decrypt_connector_secret(cred.encrypted_secret) if cred else None
+
+    if connector.connector_type == "zoho_bigin":
+        try:
+            accounts_url, clean_url = resolve_zoho_urls(connector.config)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        token, token_err = obtain_zoho_access_token(db, connector, cred, raw_secret, accounts_url)
+        if token_err or not token:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=token_err or "Zoho authentication failed")
+        headers["Authorization"] = f"Zoho-oauthtoken {token}"
+    else:
+        base_url = (connector.config or {}).get("base_url")
+        if not base_url:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
+
+        try:
+            clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        if raw_secret:
+            headers["Authorization"] = f"token {raw_secret}" if ":" in raw_secret else f"Bearer {raw_secret}"
 
     forms: list[dict[str, Any]] = []
     fields: list[dict[str, Any]] = []
@@ -404,6 +416,87 @@ def discover_system_inventory(
                     })
 
                 limitations.append("Frappe REST discovery paginated across all accessible DocTypes, Fields, Custom Fields, and File records.")
+            elif connector.connector_type == "zoho_bigin":
+                mod_resp = client.get("/bigin/v2/settings/modules")
+                if mod_resp.status_code != 200:
+                    err_detail = ""
+                    try:
+                        err_json = mod_resp.json()
+                        err_detail = f" ({err_json.get('code')}: {err_json.get('message')})"
+                    except Exception:
+                        pass
+                    warnings.append(
+                        f"Zoho Bigin modules endpoint returned HTTP {mod_resp.status_code}{err_detail}. "
+                        "Ensure Self-Client code includes ZohoBigin.settings.ALL (or ZohoBigin.settings.modules.READ,ZohoBigin.settings.fields.READ)."
+                    )
+                    mod_rows: list[dict[str, Any]] = []
+                else:
+                    mod_rows = mod_resp.json().get("modules", []) if mod_resp.content else []
+
+                api_modules: list[str] = []
+                for mod in mod_rows:
+                    api_name = mod.get("api_name") or mod.get("module_name")
+                    if not api_name:
+                        continue
+                    mod_by = mod.get("modified_by") or {}
+                    forms.append({
+                        "name": api_name,
+                        "module": mod.get("plural_label") or mod.get("module_name") or "Zoho Bigin",
+                        "added_by": mod_by.get("name") if isinstance(mod_by, dict) else None,
+                        "changed_by": mod_by.get("name") if isinstance(mod_by, dict) else None,
+                        "modified": mod.get("modified_time"),
+                    })
+                    if mod.get("api_supported", True):
+                        api_modules.append(str(api_name))
+
+                for mod_name in api_modules:
+                    fld_resp = client.get("/bigin/v2/settings/fields", params={"module": mod_name})
+                    if fld_resp.status_code != 200:
+                        warnings.append(f"Zoho Bigin fields for {mod_name} returned HTTP {fld_resp.status_code}")
+                        continue
+                    fld_rows = fld_resp.json().get("fields", []) if fld_resp.content else []
+                    for fld in fld_rows:
+                        fields.append({
+                            "name": fld.get("api_name") or fld.get("field_label"),
+                            "label": fld.get("field_label"),
+                            "form_name": mod_name,
+                            "field_type": fld.get("data_type"),
+                            "is_custom": bool(fld.get("custom_field", False)),
+                            "added_by": None,
+                            "changed_by": None,
+                            "modified": fld.get("modified_time"),
+                        })
+
+                file_modules = [m for m in ("Contacts", "Accounts", "Deals", "Notes") if (not api_modules or m in api_modules)]
+                for mod_name in file_modules:
+                    rec_resp = client.get(
+                        f"/bigin/v2/{quote(mod_name, safe='')}",
+                        params={"fields": "id,Modified_Time,Created_By,Modified_By", "per_page": 20},
+                    )
+                    if rec_resp.status_code == 204 or rec_resp.status_code != 200:
+                        continue
+                    rec_rows = rec_resp.json().get("data", []) if rec_resp.content else []
+                    for rec in rec_rows:
+                        rec_id = rec.get("id")
+                        if not rec_id:
+                            continue
+                        att_resp = client.get(f"/bigin/v2/{quote(mod_name, safe='')}/{quote(str(rec_id), safe='')}/Attachments")
+                        if att_resp.status_code != 200 or not att_resp.content:
+                            continue
+                        for att in att_resp.json().get("data", []):
+                            owner = att.get("Owner") or att.get("Created_By") or {}
+                            mod_by = att.get("Modified_By") or owner
+                            files.append({
+                                "name": att.get("File_Name") or att.get("id"),
+                                "url": att.get("$link_url") or att.get("id"),
+                                "size": att.get("Size"),
+                                "attached_to": f"{mod_name} {rec_id}",
+                                "added_by": owner.get("name") if isinstance(owner, dict) else None,
+                                "changed_by": mod_by.get("name") if isinstance(mod_by, dict) else None,
+                                "modified": att.get("Modified_Time") or att.get("Created_Time"),
+                            })
+
+                limitations.append("Zoho Bigin REST discovery inspected accessible modules (forms/doctypes), module fields, and attachments on recent core module records.")
             else:
                 resp = client.get("/")
                 parser = _HTMLInventoryParser()
