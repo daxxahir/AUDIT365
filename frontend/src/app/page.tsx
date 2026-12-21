@@ -1,23 +1,20 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Building2,
   CheckCircle2,
-  ExternalLink,
   FileSpreadsheet,
   FilterX,
   Layers,
-  Loader2,
-  LogIn,
   RefreshCw,
 } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
 import { CategoryDonutChart, HorizontalBarChart, type ChartDatum } from "@/components/AuditCharts";
-import { apiFetch, fetchPlatformHealth, getStoredTokens, type HealthResponse } from "@/services/api";
-import { formatAuditValue } from "@/utils/format";
+import { useAuth } from "@/contexts/AuthContext";
+import { useClientWorkspace } from "@/contexts/ClientContext";
+import { apiFetch, fetchPlatformHealth, type HealthResponse } from "@/services/api";
 
 interface ClientItem {
   id: string;
@@ -129,18 +126,59 @@ function getFieldKey(ev: AuditEventItem): string {
   return ev.field_name?.trim() || ev.property_name?.trim() || "(Record-level / No field)";
 }
 
-function formatCompactValue(val: unknown): string {
-  return formatAuditValue(val, 40);
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="Loading dashboard analytics">
+      <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((idx) => (
+          <div key={idx} className="vx-card p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="h-7 w-7 rounded-lg bg-slate-200 dark:bg-slate-800" />
+            </div>
+            <div className="h-7 w-16 rounded bg-slate-200 dark:bg-slate-800" />
+            <div className="h-3 w-28 rounded bg-slate-100 dark:bg-slate-800/70" />
+          </div>
+        ))}
+      </div>
+      <div className="vx-card h-12 w-full bg-slate-50 dark:bg-slate-900/50" />
+      <div className="grid gap-6 lg:grid-cols-2">
+        {[0, 1, 2, 3].map((idx) => (
+          <div key={idx} className="vx-card p-5 space-y-4">
+            <div className="space-y-1.5">
+              <div className="h-4 w-48 rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="h-3 w-64 rounded bg-slate-100 dark:bg-slate-800/70" />
+            </div>
+            <div className="space-y-3 pt-2">
+              {[80, 62, 48, 35].map((w) => (
+                <div key={w} className="space-y-1.5">
+                  <div className="flex justify-between">
+                    <div className="h-3 w-32 rounded bg-slate-100 dark:bg-slate-800/70" />
+                    <div className="h-3 w-12 rounded bg-slate-100 dark:bg-slate-800/70" />
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700" style={{ width: `${w}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function DashboardPage() {
+  const { user, authVersion } = useAuth();
+  const { activeClientId, activeClient, isAllClients, workspaceVersion } = useClientWorkspace();
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [hasToken, setHasToken] = useState(false);
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [systems, setSystems] = useState<SystemItem[]>([]);
   const [events, setEvents] = useState<AuditEventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const reqIdRef = useRef(0);
 
   // Interactive drill-down filters
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
@@ -149,44 +187,42 @@ export default function DashboardPage() {
   const [selectedField, setSelectedField] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
+    if (!user) {
+      setClients([]);
+      setSystems([]);
+      setEvents([]);
+      setLoading(false);
+      return;
+    }
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setError(null);
-    const tokenPresent = Boolean(getStoredTokens().access);
-    setHasToken(tokenPresent);
 
     try {
-      const healthData = await fetchPlatformHealth().catch(() => null);
+      const qs = !isAllClients ? `?client_id=${encodeURIComponent(activeClientId)}` : "";
+      const [healthData, clientRows, systemRows, eventRows] = await Promise.all([
+        fetchPlatformHealth().catch(() => null),
+        apiFetch<ClientItem[]>("/clients"),
+        apiFetch<SystemItem[]>(`/systems${qs}`),
+        apiFetch<AuditEventItem[]>(`/events${qs}`),
+      ]);
+      if (reqId !== reqIdRef.current) return;
       setHealth(healthData);
-
-      if (tokenPresent) {
-        const [clientRows, systemRows, eventRows] = await Promise.all([
-          apiFetch<ClientItem[]>("/clients"),
-          apiFetch<SystemItem[]>("/systems"),
-          apiFetch<AuditEventItem[]>("/events"),
-        ]);
-        setClients(clientRows);
-        setSystems(systemRows);
-        setEvents(eventRows);
-      } else {
-        setClients([]);
-        setSystems([]);
-        setEvents([]);
-      }
+      setClients(isAllClients ? clientRows : clientRows.filter((c) => c.id === activeClientId));
+      setSystems(isAllClients ? systemRows : systemRows.filter((s) => s.client_id === activeClientId));
+      setEvents(isAllClients ? eventRows : eventRows.filter((e) => e.client_id === activeClientId));
+      setSelectedClientId(isAllClients ? null : activeClientId);
     } catch (err) {
+      if (reqId !== reqIdRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load dashboard data");
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
-  }, []);
+  }, [user, activeClientId, isAllClients]);
 
   useEffect(() => {
     void loadDashboard();
-    const onAuthChange = () => {
-      void loadDashboard();
-    };
-    window.addEventListener("veridox-auth-changed", onAuthChange);
-    return () => window.removeEventListener("veridox-auth-changed", onAuthChange);
-  }, [loadDashboard]);
+  }, [loadDashboard, authVersion, workspaceVersion]);
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
   const systemMap = useMemo(() => new Map(systems.map((s) => [s.id, s])), [systems]);
@@ -333,7 +369,9 @@ export default function DashboardPage() {
       {/* Header + Compact Health Strip */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="vx-page-title">Client Audit Log Dashboard</h1>
+          <h1 className="vx-page-title">
+            {activeClient ? `${activeClient.company_name} Dashboard` : "Client Audit Log Dashboard"}
+          </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
             Click any client, category (ERPNext, Website, Database, Other), or form field bar to drill down.
           </p>
@@ -370,39 +408,21 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {loading && (
-        <div className="vx-card flex items-center gap-2.5 p-6 text-sm text-slate-600 dark:text-slate-300">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-          <span>Loading client audit log analytics...</span>
-        </div>
-      )}
+      {loading && <DashboardSkeleton />}
 
-      {error && <AlertBanner variant="error">{error}</AlertBanner>}
-
-      {!loading && !hasToken && (
-        <div className="vx-card-elevated p-6 sm:p-8 grid gap-6 md:grid-cols-[1fr_auto] items-center">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-              Continuous Audit Analytics
-            </div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-50">
-              Sign in to view Client Audit Analytics
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-              Explore client-wise audit log counts, platform category breakdowns, field-level change graphs, and tamper-evident event trails.
-            </p>
+      {error && (
+        <AlertBanner variant="error">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{error}</span>
+            <button type="button" onClick={() => void loadDashboard()} className="vx-btn-secondary py-1 text-xs">
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
           </div>
-          <Link
-            href="/login"
-            className="vx-btn-primary px-5 py-2.5 justify-self-start md:justify-self-end"
-          >
-            <LogIn className="h-4 w-4" />
-            Sign In
-          </Link>
-        </div>
+        </AlertBanner>
       )}
 
-      {!loading && hasToken && (
+      {!loading && user && (
         <>
           {/* Summary KPI Cards */}
           <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">

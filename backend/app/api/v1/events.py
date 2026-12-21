@@ -12,7 +12,7 @@ from app.engines.event_engine import create_signed_checkpoint, ingest_events, ve
 from app.models.events import AuditEvent, CollectionCheckpoint, MonitoringCoverage
 from app.models.identity import InternalUser
 from app.permissions.dependencies import require_permission
-from app.permissions.isolation import assert_system_access, get_assigned_engagement_ids, is_global_org_role
+from app.permissions.isolation import assert_client_access, assert_system_access, get_assigned_engagement_ids, is_global_org_role
 from app.schemas.events import (
     AuditEventOut,
     BatchIngestRequest,
@@ -62,6 +62,7 @@ def query_events(
             return []
         stmt = stmt.where(AuditEvent.engagement_id.in_(eng_ids))
     if client_id:
+        assert_client_access(db, user, client_id)
         stmt = stmt.where(AuditEvent.client_id == client_id)
     if event_category:
         stmt = stmt.where(AuditEvent.event_category == event_category)

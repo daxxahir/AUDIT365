@@ -27,6 +27,14 @@ class ClientCreateRequest(BaseModel):
     risk_classification: str = Field(default="medium", pattern="^(low|medium|high|critical)$")
 
 
+class ClientUpdateRequest(BaseModel):
+    company_name: str | None = Field(default=None, min_length=2, max_length=255)
+    legal_name: str | None = None
+    industry: str | None = None
+    status: str | None = Field(default=None, pattern="^(prospect|active|inactive|archived)$")
+    risk_classification: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
+
+
 class ClientOut(BaseModel):
     id: uuid.UUID
     client_code: str

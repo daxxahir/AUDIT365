@@ -135,7 +135,6 @@ export default function ProfilePage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-slate-900 dark:text-slate-100">Refresh Sessions ({sessions.length})</h2>
         </div>
-        <PaginationBar total={sessions.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
           {sessions.slice(page * pageSize, (page + 1) * pageSize).map((s) => (
             <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
@@ -159,6 +158,7 @@ export default function ProfilePage() {
             </div>
           ))}
         </div>
+        <PaginationBar total={sessions.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
       </div>
     </div>
   );

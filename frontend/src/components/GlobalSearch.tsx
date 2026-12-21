@@ -14,7 +14,8 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { apiFetch, fetchCurrentUser } from "@/services/api";
+import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/services/api";
 
 interface SearchHit {
   id: string;
@@ -26,6 +27,7 @@ interface SearchHit {
 
 export function GlobalSearch({ authenticated }: { authenticated: boolean }) {
   const router = useRouter();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [query, setQuery] = useState("");
@@ -59,15 +61,14 @@ export function GlobalSearch({ authenticated }: { authenticated: boolean }) {
     let active = true;
     setLoading(true);
     Promise.all([
-      fetchCurrentUser().catch(() => null),
       apiFetch<Array<{ id: string; client_code: string; company_name: string; industry: string | null }>>("/clients").catch(() => []),
       apiFetch<Array<{ id: string; name: string; system_type: string; status: string }>>("/systems").catch(() => []),
       apiFetch<Array<{ id: string; title: string; severity: string; status: string }>>("/findings?limit=40").catch(() => []),
       apiFetch<Array<{ id: string; title: string; rule_code: string; severity: string }>>("/alerts?limit=40").catch(() => []),
     ])
-      .then(([me, clients, systems, findings, alerts]) => {
+      .then(([clients, systems, findings, alerts]) => {
         if (!active) return;
-        const perms = new Set(me?.permissions || []);
+        const perms = new Set(user?.permissions || []);
         const navHits: SearchHit[] = [
           { id: "nav-dash", group: "Navigation", title: "Dashboard", subtitle: "Operational overview", href: "/" },
           ...(perms.has("audit_events.read") ? [{ id: "nav-ev", group: "Navigation" as const, title: "Audit Events", subtitle: "Log investigation workspace", href: "/events" }] : []),
@@ -124,7 +125,7 @@ export function GlobalSearch({ authenticated }: { authenticated: boolean }) {
     return () => {
       active = false;
     };
-  }, [open, authenticated]);
+  }, [open, authenticated, user?.permissions]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

@@ -3,9 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarClock, Copy, Download, Eye, FileCode2, FileText, Play, Plus, Save, Trash2, X } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
+import { DeleteConfirmDialog, type DeleteMode } from "@/components/DeleteConfirmDialog";
 import { EmptyState, LoadingState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { StandardTabs } from "@/components/StandardTabs";
 import { StatusBadge } from "@/components/StatusBadge";
+import { useClientWorkspace } from "@/contexts/ClientContext";
 import { apiFetch, getStoredTokens } from "@/services/api";
 
 interface ClientOption {
@@ -63,6 +66,7 @@ interface ReportField {
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api/v1";
 
 export default function ReportsPage() {
+  const { activeClientId, isAllClients, workspaceVersion } = useClientWorkspace();
   const [tab, setTab] = useState<"runs" | "schedules" | "templates">("runs");
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [templates, setTemplates] = useState<ReportTemplate[]>([]);
@@ -74,8 +78,16 @@ export default function ReportsPage() {
   const [message, setMessage] = useState<string | null>(null);
 
   // Filters
-  const [filterClient, setFilterClient] = useState("all");
+  const [filterClient, setFilterClient] = useState(activeClientId);
   const [filterType, setFilterType] = useState("all");
+
+  useEffect(() => {
+    setFilterClient(activeClientId);
+    if (!isAllClients) {
+      setGenClientId(activeClientId);
+      setSchClientId(activeClientId);
+    }
+  }, [activeClientId, isAllClients, workspaceVersion]);
 
   // Generate form
   const [genClientId, setGenClientId] = useState("");
@@ -94,6 +106,14 @@ export default function ReportsPage() {
   const [activeTplId, setActiveTplId] = useState("");
   const [tplName, setTplName] = useState("");
   const [tplHtml, setTplHtml] = useState("");
+
+  // Delete confirmation state (supports soft & hard delete for runs and schedules)
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: "run"; id: string; label: string }
+    | { kind: "schedule"; id: string; label: string }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Preview modal
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
@@ -237,10 +257,29 @@ export default function ReportsPage() {
     }
   }
 
-  async function handleDeleteSchedule(id: string) {
-    if (!window.confirm("Delete this report schedule?")) return;
-    await apiFetch(`/report-schedules/${id}`, { method: "DELETE" });
-    await load();
+  async function confirmDeleteReportItem(mode: DeleteMode) {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const endpoint =
+        pendingDelete.kind === "run"
+          ? `/report-runs/${pendingDelete.id}?mode=${mode}`
+          : `/report-schedules/${pendingDelete.id}?mode=${mode}`;
+      await apiFetch(endpoint, { method: "DELETE" });
+      setMessage(
+        mode === "soft"
+          ? `Archived ${pendingDelete.kind === "run" ? "report" : "schedule"} "${pendingDelete.label}".`
+          : `Permanently deleted ${pendingDelete.kind === "run" ? "report" : "schedule"} "${pendingDelete.label}".`,
+      );
+      setPendingDelete(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete item");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function handleSaveTemplate() {
@@ -293,29 +332,16 @@ export default function ReportsPage() {
       {error && <AlertBanner variant="error">{error}</AlertBanner>}
       {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
-      <div className="flex flex-wrap gap-1.5 border-b border-[#E2E8F0] pb-2">
-        {[
-          { key: "runs" as const, label: `Generated Reports (${runs.length})`, icon: FileText },
-          { key: "schedules" as const, label: `Automated Schedules (${schedules.length})`, icon: CalendarClock },
-          { key: "templates" as const, label: `HTML Templates (${templates.length})`, icon: FileCode2 },
-        ].map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTab(t.key)}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                active ? "bg-[#102B3F] text-white" : "text-slate-600 hover:bg-[#F1F5F9]"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      <StandardTabs
+        ariaLabel="Reports sections"
+        activeTab={tab}
+        onTabChange={setTab}
+        tabs={[
+          { id: "runs", label: "Generated Reports", count: runs.length, icon: FileText },
+          { id: "schedules", label: "Automated Schedules", count: schedules.length, icon: CalendarClock },
+          { id: "templates", label: "HTML Templates", count: templates.length, icon: FileCode2 },
+        ]}
+      />
 
       {loading ? (
         <LoadingState label="Loading reporting engine..." />
@@ -406,6 +432,14 @@ export default function ReportsPage() {
                           <Download className="h-3 w-3" />
                           <span>Download</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete({ kind: "run", id: r.id, label: r.title })}
+                          className="vx-btn-danger-outline"
+                          aria-label={`Delete report ${r.title}`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -476,7 +510,12 @@ export default function ReportsPage() {
                           <Play className="h-3 w-3" />
                           <span>Run Now</span>
                         </button>
-                        <button type="button" onClick={() => void handleDeleteSchedule(s.id)} className="vx-btn-danger-outline">
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete({ kind: "schedule", id: s.id, label: s.name })}
+                          className="vx-btn-danger-outline"
+                          aria-label={`Delete schedule ${s.name}`}
+                        >
                           <Trash2 className="h-3 w-3" />
                         </button>
                       </td>
@@ -586,6 +625,30 @@ export default function ReportsPage() {
           </div>
         </div>
       )}
+
+      <DeleteConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={pendingDelete?.kind === "run" ? "Delete Generated Report" : "Delete Report Schedule"}
+        itemName={pendingDelete?.label}
+        description={
+          pendingDelete?.kind === "run"
+            ? "Choose whether to archive this report (soft delete) or permanently remove it from the database."
+            : "Choose whether to deactivate this schedule (soft delete) or permanently remove it."
+        }
+        supportsSoftDelete
+        defaultMode="soft"
+        softLabel={pendingDelete?.kind === "run" ? "Soft Delete (Archive Report)" : "Soft Delete (Pause Schedule)"}
+        softDescription={
+          pendingDelete?.kind === "run"
+            ? "Marks the report as archived while retaining its audit history."
+            : "Deactivates the schedule without deleting historical configuration."
+        }
+        hardLabel="Hard Delete (Permanent)"
+        hardDescription="Permanently deletes this record from the database. Cannot be undone."
+        busy={deleting}
+        onConfirm={(mode) => void confirmDeleteReportItem(mode)}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

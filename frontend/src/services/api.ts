@@ -47,18 +47,22 @@ export function getStoredTokens(): { access: string | null; refresh: string | nu
   };
 }
 
-export function storeTokens(access: string, refresh: string): void {
+export function storeTokens(access: string, refresh: string, opts?: { silent?: boolean }): void {
   if (typeof window === "undefined") return;
   window.sessionStorage.setItem(ACCESS_KEY, access);
   window.sessionStorage.setItem(REFRESH_KEY, refresh);
-  notifyAuthChanged();
+  if (!opts?.silent) {
+    notifyAuthChanged();
+  }
 }
 
-export function clearTokens(): void {
+export function clearTokens(opts?: { silent?: boolean }): void {
   if (typeof window === "undefined") return;
   window.sessionStorage.removeItem(ACCESS_KEY);
   window.sessionStorage.removeItem(REFRESH_KEY);
-  notifyAuthChanged();
+  if (!opts?.silent) {
+    notifyAuthChanged();
+  }
 }
 
 async function tryRefreshTokens(): Promise<boolean> {
@@ -133,7 +137,7 @@ export async function loginUser(email: string, password: string): Promise<TokenR
     },
     false,
   );
-  storeTokens(tokens.access_token, tokens.refresh_token);
+  storeTokens(tokens.access_token, tokens.refresh_token, { silent: true });
   return tokens;
 }
 
@@ -194,6 +198,8 @@ export function getNotificationStreamUrl(since?: string | null): string | null {
 
 export async function logoutUser(): Promise<void> {
   const { refresh } = getStoredTokens();
+  // Clear client tokens first so concurrent requests or listeners never reuse stale credentials.
+  clearTokens({ silent: true });
   if (refresh) {
     await fetch(`${API_BASE}/auth/logout`, {
       method: "POST",
@@ -202,5 +208,5 @@ export async function logoutUser(): Promise<void> {
       cache: "no-store",
     }).catch(() => undefined);
   }
-  clearTokens();
+  notifyAuthChanged();
 }

@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
 import { StatusBadge } from "@/components/StatusBadge";
+import { useClientWorkspace } from "@/contexts/ClientContext";
 import { apiFetch } from "@/services/api";
 
 interface ClientItem {
@@ -28,6 +29,7 @@ function getClientSortValue(c: ClientItem, key: keyof ClientItem) {
 }
 
 export default function ClientsPage() {
+  const { activeClientId, isAllClients, refreshClients } = useClientWorkspace();
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
@@ -50,7 +52,8 @@ export default function ClientsPage() {
     setLoading(true);
     setError(null);
     try {
-      setClients(await apiFetch<ClientItem[]>("/clients"));
+      const list = await apiFetch<ClientItem[]>("/clients");
+      setClients(isAllClients ? list : list.filter((c) => c.id === activeClientId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load clients");
     } finally {
@@ -60,7 +63,8 @@ export default function ClientsPage() {
 
   useEffect(() => {
     void load();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeClientId, isAllClients]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -83,6 +87,7 @@ export default function ClientsPage() {
       setCreateOpen(false);
       setMessage("Client registered.");
       await load();
+      await refreshClients();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create client");
     } finally {
@@ -100,6 +105,7 @@ export default function ClientsPage() {
       setMessage(`Deleted client "${deleteTarget.company_name}".`);
       setDeleteTarget(null);
       await load();
+      await refreshClients();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete client");
     } finally {
@@ -123,8 +129,6 @@ export default function ClientsPage() {
       {error && <AlertBanner variant="error">{error}</AlertBanner>}
       {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
-      <PaginationBar total={sortedItems.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
-
       {loading ? (
         <LoadingState label="Loading clients..." />
       ) : sortedItems.length === 0 ? (
@@ -140,6 +144,7 @@ export default function ClientsPage() {
           }
         />
       ) : (
+        <>
         <div className="vx-table-wrap">
           <table className="w-full text-[13px] text-left">
             <thead className="vx-thead">
@@ -183,6 +188,8 @@ export default function ClientsPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar total={sortedItems.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
+        </>
       )}
 
       <Drawer

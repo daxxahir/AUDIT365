@@ -64,14 +64,22 @@ def _fernet() -> Fernet:
 
 @router.get("/systems", response_model=list[SystemOut])
 def list_systems(
+    client_id: uuid.UUID | None = None,
     user: InternalUser = Depends(require_permission("systems.read")),
     db: Session = Depends(get_db),
 ) -> list[SystemOut]:
+    if client_id:
+        assert_client_access(db, user, client_id)
     if is_global_org_role(db, user):
-        rows = db.scalars(select(ConnectedSystem).order_by(ConnectedSystem.created_at.desc())).all()
+        stmt = select(ConnectedSystem)
     else:
         eng_ids = get_assigned_engagement_ids(db, user.id)
-        rows = db.scalars(select(ConnectedSystem).where(ConnectedSystem.engagement_id.in_(eng_ids)).order_by(ConnectedSystem.created_at.desc())).all() if eng_ids else []
+        if not eng_ids:
+            return []
+        stmt = select(ConnectedSystem).where(ConnectedSystem.engagement_id.in_(eng_ids))
+    if client_id:
+        stmt = stmt.where(ConnectedSystem.client_id == client_id)
+    rows = db.scalars(stmt.order_by(ConnectedSystem.created_at.desc())).all()
     return [
         SystemOut(
             id=s.id,

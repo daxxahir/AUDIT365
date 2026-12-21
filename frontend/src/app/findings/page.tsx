@@ -2,10 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ExternalLink, Loader2, Plus, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ExternalLink, Loader2, Plus, Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
 import { Drawer } from "@/components/Drawer";
+import { StandardTabs } from "@/components/StandardTabs";
 import { StatusBadge } from "@/components/StatusBadge";
+import { useClientWorkspace } from "@/contexts/ClientContext";
 import { apiFetch, fetchCurrentUser, updateAlertStatus, type UserProfile } from "@/services/api";
 
 interface AlertItem {
@@ -67,7 +69,38 @@ const FINDING_STATUSES = [
 ];
 
 export default function FindingsAndAlertsPage() {
-  const [tab, setTab] = useState<"alerts" | "findings" | "investigations">("findings");
+  const { activeClientId, isAllClients, workspaceVersion } = useClientWorkspace();
+  const [tab, setTab] = useState<"alerts" | "findings" | "investigations">("alerts");
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      if (typeof window === "undefined") return;
+      const q = new URLSearchParams(window.location.search).get("tab");
+      if (q === "alerts" || q === "findings" || q === "investigations") {
+        setTab(q);
+      } else {
+        setTab("alerts");
+      }
+    };
+    syncFromUrl();
+    window.addEventListener("popstate", syncFromUrl);
+    window.addEventListener("veridox-location-changed", syncFromUrl);
+    return () => {
+      window.removeEventListener("popstate", syncFromUrl);
+      window.removeEventListener("veridox-location-changed", syncFromUrl);
+    };
+  }, []);
+
+  function changeTab(next: "alerts" | "findings" | "investigations") {
+    setTab(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (next === "alerts") url.searchParams.delete("tab");
+      else url.searchParams.set("tab", next);
+      window.history.replaceState({}, "", url.toString());
+      window.dispatchEvent(new Event("veridox-location-changed"));
+    }
+  }
   const [user, setUser] = useState<UserProfile | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [findings, setFindings] = useState<FindingItem[]>([]);
@@ -104,23 +137,25 @@ export default function FindingsAndAlertsPage() {
         apiFetch<SystemOption[]>("/systems").catch(() => [] as SystemOption[]),
       ]);
       setUser(me);
-      setAlerts(al);
-      setFindings(fn);
-      setInvestigations(invs);
-      setSystems(syss);
-      if (syss.length > 0 && !systemId) {
-        setSystemId(syss[0].id);
+      const scopedSystems = isAllClients ? syss : syss.filter((s) => (s as SystemOption & { client_id?: string }).client_id === activeClientId);
+      const allowedSysIds = new Set(scopedSystems.map((s) => s.id));
+      setAlerts(isAllClients ? al : al.filter((a) => a.client_id === activeClientId));
+      setFindings(isAllClients ? fn : fn.filter((f) => f.client_id === activeClientId));
+      setInvestigations(isAllClients ? invs : invs.filter((inv) => allowedSysIds.has(inv.system_id)));
+      setSystems(scopedSystems);
+      if (scopedSystems.length > 0 && !allowedSysIds.has(systemId)) {
+        setSystemId(scopedSystems[0].id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load alerts and findings");
     } finally {
       setLoading(false);
     }
-  }, [systemId]);
+  }, [systemId, activeClientId, isAllClients]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, workspaceVersion]);
 
   const systemMap = useMemo(() => new Map(systems.map((s) => [s.id, s.name])), [systems]);
   const canCreateFinding = Boolean(user?.permissions.includes("findings.create"));
@@ -264,49 +299,25 @@ export default function FindingsAndAlertsPage() {
       {error && <AlertBanner variant="error">{error}</AlertBanner>}
       {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setTab("alerts")}
-            className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-              tab === "alerts"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            }`}
-          >
-            Security Alerts ({alerts.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("findings")}
-            className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-              tab === "findings"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            }`}
-          >
-            Audit Findings ({findings.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("investigations")}
-            className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-              tab === "investigations"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            }`}
-          >
-            Investigations ({investigations.length})
-          </button>
-        </div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <StandardTabs
+          className="flex-1 min-w-0"
+          ariaLabel="Security management sections"
+          activeTab={tab}
+          onTabChange={changeTab}
+          tabs={[
+            { id: "alerts", label: "Security Alerts", count: alerts.length, icon: AlertTriangle },
+            { id: "findings", label: "Audit Findings", count: findings.length, icon: ShieldCheck },
+            { id: "investigations", label: "Investigations", count: investigations.length, icon: Search },
+          ]}
+        />
 
         {tab === "alerts" ? (
           <select
             aria-label="Filter alerts by status"
             value={alertStatusFilter}
             onChange={(e) => setAlertStatusFilter(e.target.value)}
-            className="vx-input w-auto py-1.5 text-xs"
+            className="vx-input h-8 w-auto min-w-[160px] text-xs"
           >
             <option value="all">All Alert Statuses</option>
             <option value="open">Open</option>
@@ -318,7 +329,7 @@ export default function FindingsAndAlertsPage() {
             aria-label="Filter findings by status"
             value={findingStatusFilter}
             onChange={(e) => setFindingStatusFilter(e.target.value)}
-            className="vx-input w-auto py-1.5 text-xs"
+            className="vx-input h-8 w-auto min-w-[175px] text-xs"
           >
             <option value="all">All Finding Statuses</option>
             {FINDING_STATUSES.map((st) => (
@@ -572,7 +583,7 @@ export default function FindingsAndAlertsPage() {
                             aria-label={`Update status for ${f.title}`}
                             value={f.status}
                             onChange={(e) => void handleFindingStatusChange(f.id, e.target.value)}
-                            className="vx-input py-1 text-xs w-48"
+                            className="vx-input h-8 text-xs w-48"
                           >
                             {FINDING_STATUSES.map((st) => (
                               <option key={st} value={st}>

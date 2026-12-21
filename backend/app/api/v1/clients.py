@@ -18,6 +18,7 @@ from app.schemas.organization import (
     AuthorizationOut,
     ClientCreateRequest,
     ClientOut,
+    ClientUpdateRequest,
     ContactCreateRequest,
     ContactOut,
 )
@@ -120,7 +121,49 @@ def get_client(
     )
 
 
-@router.post("/{client_id}/contacts", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
+@router.patch("/{client_id}", response_model=ClientOut)
+def update_client(
+    client_id: uuid.UUID,
+    payload: ClientUpdateRequest,
+    request: Request,
+    user: InternalUser = Depends(require_permission("clients.update")),
+    db: Session = Depends(get_db),
+) -> ClientOut:
+    client = db.get(Client, client_id)
+    if not client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+    assert_client_access(db, user, client_id)
+    updates = payload.model_dump(exclude_unset=True)
+    changes: dict[str, dict[str, object]] = {}
+    for field, new_val in updates.items():
+        old_val = getattr(client, field)
+        if old_val != new_val:
+            changes[field] = {"old": old_val, "new": new_val}
+            setattr(client, field, new_val)
+    if changes:
+        db.commit()
+        db.refresh(client)
+        record_access_log(
+            db,
+            action="clients.update",
+            status_val="success",
+            user_id=user.id,
+            actor_email=user.email,
+            resource_type="client",
+            resource_id=str(client.id),
+            request=request,
+            details={"changes": changes},
+        )
+    return ClientOut(
+        id=client.id,
+        client_code=client.client_code,
+        company_name=client.company_name,
+        legal_name=client.legal_name,
+        industry=client.industry,
+        status=client.status,
+        risk_classification=client.risk_classification,
+        created_at=client.created_at,
+    )
 def add_contact(
     client_id: uuid.UUID,
     payload: ContactCreateRequest,

@@ -336,18 +336,39 @@ def update_role(
 def delete_role(
     role_id: uuid.UUID,
     request: Request,
+    mode: str = Query(default="hard", pattern="^(soft|hard)$"),
     actor: InternalUser = Depends(require_permission("roles.manage")),
     db: Session = Depends(get_db),
-) -> dict[str, bool]:
+) -> dict[str, bool | str]:
     role = db.get(Role, role_id)
     if not role:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
     if role.is_system:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Built-in system roles cannot be deleted")
+    role_name = role.name
+    if mode == "soft":
+        # Soft delete: revoke all role permissions & mark archived while preserving audit references.
+        for rp in db.scalars(select(RolePermission).where(RolePermission.role_id == role.id)).all():
+            db.delete(rp)
+        role.description = f"[Archived] {role.description or ''}".strip()
+        db.commit()
+        db.info.pop("_rbac_cache", None)
+        record_access_log(
+            db,
+            action="roles.soft_delete",
+            status_val="success",
+            user_id=actor.id,
+            actor_email=actor.email,
+            resource_type="role",
+            resource_id=str(role_id),
+            request=request,
+            details={"role_name": role_name, "mode": "soft"},
+        )
+        return {"deleted": True, "mode": "soft"}
+
     assigned_user_ids = db.scalars(select(UserRole.user_id).where(UserRole.role_id == role.id)).all()
     if assigned_user_ids:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Reassign users before deleting this role")
-    role_name = role.name
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Reassign users before permanently deleting this role")
     db.delete(role)
     db.commit()
     db.info.pop("_rbac_cache", None)
@@ -360,9 +381,9 @@ def delete_role(
         resource_type="role",
         resource_id=str(role_id),
         request=request,
-        details={"role_name": role_name},
+        details={"role_name": role_name, "mode": "hard"},
     )
-    return {"deleted": True}
+    return {"deleted": True, "mode": "hard"}
 
 
 @router.put("/roles/{role_id}/permissions", response_model=RoleOut)

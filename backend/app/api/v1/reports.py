@@ -311,16 +311,41 @@ def create_report_schedule(
 @router.delete("/report-schedules/{schedule_id}")
 def delete_report_schedule(
     schedule_id: uuid.UUID,
+    mode: str = Query(default="hard", pattern="^(soft|hard)$"),
     user: InternalUser = Depends(require_permission("findings.update")),
     db: Session = Depends(get_db),
-) -> dict[str, bool]:
+) -> dict[str, bool | str]:
     sched = db.get(ReportSchedule, schedule_id)
     if not sched:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
     assert_client_access(db, user, sched.client_id)
+    if mode == "soft":
+        sched.is_active = False
+        db.commit()
+        return {"deleted": True, "mode": "soft"}
     db.delete(sched)
     db.commit()
-    return {"deleted": True}
+    return {"deleted": True, "mode": "hard"}
+
+
+@router.delete("/report-runs/{run_id}")
+def delete_report_run(
+    run_id: uuid.UUID,
+    mode: str = Query(default="soft", pattern="^(soft|hard)$"),
+    user: InternalUser = Depends(require_permission("findings.update")),
+    db: Session = Depends(get_db),
+) -> dict[str, bool | str]:
+    run = db.get(ReportRun, run_id)
+    if not run:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report run not found")
+    assert_client_access(db, user, run.client_id)
+    if mode == "soft":
+        run.status = "archived"
+        db.commit()
+        return {"deleted": True, "mode": "soft"}
+    db.delete(run)
+    db.commit()
+    return {"deleted": True, "mode": "hard"}
 
 
 @router.post("/report-schedules/{schedule_id}/run-now")

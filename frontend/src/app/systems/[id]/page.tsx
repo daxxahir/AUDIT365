@@ -632,7 +632,6 @@ export default function SystemAuditWorkbenchPage() {
               ))}
             </div>
           </div>
-          <PaginationBar total={sortedEvents.length} page={logPage} pageSize={pageSize} onPageChange={setLogPage} onPageSizeChange={setPageSize} />
         </div>
         {sortedEvents.length === 0 ? (
           <div className="p-6 text-sm text-slate-500">
@@ -714,6 +713,11 @@ export default function SystemAuditWorkbenchPage() {
             </tbody>
           </table>
         )}
+        {sortedEvents.length > 0 && (
+          <div className="p-3 border-t border-slate-200 dark:border-slate-800">
+            <PaginationBar total={sortedEvents.length} page={logPage} pageSize={pageSize} onPageChange={setLogPage} onPageSizeChange={setPageSize} />
+          </div>
+        )}
       </div>
 
       {/* Collapsible Advanced Section */}
@@ -721,12 +725,12 @@ export default function SystemAuditWorkbenchPage() {
         <details className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
           <summary className="cursor-pointer text-sm font-semibold">Advanced: Compare Configuration Snapshots ({snapshots.length})</summary>
           <form onSubmit={compareSnapshots} className="mt-3 flex flex-wrap gap-2">
-            <select value={fromSnap} onChange={(e) => setFromSnap(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs">
+            <select value={fromSnap} onChange={(e) => setFromSnap(e.target.value)} className="vx-input h-8 w-auto min-w-[200px] text-xs">
               {snapshots.map((s) => (
                 <option key={s.id} value={s.id}>From: {new Date(s.created_at).toLocaleString()}</option>
               ))}
             </select>
-            <select value={toSnap} onChange={(e) => setToSnap(e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs">
+            <select value={toSnap} onChange={(e) => setToSnap(e.target.value)} className="vx-input h-8 w-auto min-w-[200px] text-xs">
               {snapshots.map((s) => (
                 <option key={s.id} value={s.id}>To: {new Date(s.created_at).toLocaleString()}</option>
               ))}

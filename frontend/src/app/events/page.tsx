@@ -21,6 +21,7 @@ import { EmptyState, LoadingState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
+import { useClientWorkspace } from "@/contexts/ClientContext";
 import { apiFetch } from "@/services/api";
 import { formatAuditValue } from "@/utils/format";
 import {
@@ -59,11 +60,12 @@ function getEventSortValue(ev: EventItem, key: "when" | "event_category") {
 }
 
 export default function EventsPage() {
+  const { activeClientId, workspaceVersion } = useClientWorkspace();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<EventQuickFilter>("all");
-  const [clientFilter, setClientFilter] = useState<string>("all");
+  const [clientFilter, setClientFilter] = useState<string>(activeClientId);
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [livePaused, setLivePaused] = useState(false);
@@ -88,7 +90,11 @@ export default function EventsPage() {
         apiFetch<EventItem[]>(`/events?${params.toString()}`),
         apiFetch<AnomalyItem[]>("/anomalies").catch(() => [] as AnomalyItem[]),
       ]);
-      setEvents(evs);
+      const scopedEvents =
+        opts?.clientId && opts.clientId !== "all"
+          ? evs.filter((ev) => ev.client_id === opts.clientId)
+          : evs;
+      setEvents(scopedEvents);
       setAnomalies(anoms);
       setPendingNewCount(0);
     } catch (err) {
@@ -97,6 +103,10 @@ export default function EventsPage() {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    setClientFilter(activeClientId);
+  }, [activeClientId, workspaceVersion]);
 
   useEffect(() => {
     void loadAll({ q: search, category: categoryFilter, clientId: clientFilter });
@@ -286,8 +296,6 @@ export default function EventsPage() {
         )}
       </form>
 
-      <PaginationBar total={sortedItems.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
-
       {loading ? (
         <LoadingState label="Loading audit events..." />
       ) : sortedItems.length === 0 ? (
@@ -297,6 +305,7 @@ export default function EventsPage() {
           description="Try broadening your search filters or syncing a connected system."
         />
       ) : (
+        <>
         <div className="vx-table-wrap">
           <table className="w-full text-[13px] text-left">
             <thead className="vx-thead">
@@ -347,6 +356,8 @@ export default function EventsPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar total={sortedItems.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
+        </>
       )}
 
       <Drawer

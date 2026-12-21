@@ -10,6 +10,7 @@ import { Drawer } from "@/components/Drawer";
 import { EmptyState, LoadingState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
+import { StandardTabs } from "@/components/StandardTabs";
 import { StatusBadge } from "@/components/StatusBadge";
 import { apiFetch } from "@/services/api";
 
@@ -252,29 +253,16 @@ export default function ClientDetailPage() {
       {error && <AlertBanner variant="error">{error}</AlertBanner>}
       {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
-      <div className="flex flex-wrap gap-1.5 border-b border-[#E2E8F0] pb-2">
-        {[
-          { key: "contacts" as const, label: `Contacts (${contacts.length})`, icon: Users },
-          { key: "authorizations" as const, label: `Authorizations (${auths.length})`, icon: FileCheck2 },
-          { key: "systems" as const, label: `Connected Systems (${systems.length})`, icon: Server },
-        ].map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTab(t.key)}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                active ? "bg-[#102B3F] text-white" : "text-slate-600 hover:bg-[#F1F5F9]"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      <StandardTabs
+        ariaLabel="Client workspace sections"
+        activeTab={tab}
+        onTabChange={setTab}
+        tabs={[
+          { id: "contacts", label: "Contacts", count: contacts.length, icon: Users },
+          { id: "authorizations", label: "Authorizations", count: auths.length, icon: FileCheck2 },
+          { id: "systems", label: "Connected Systems", count: systems.length, icon: Server },
+        ]}
+      />
 
       {loading ? (
         <LoadingState label="Loading client workspace..." />
