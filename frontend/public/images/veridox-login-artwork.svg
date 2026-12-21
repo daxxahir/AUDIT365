@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 680" width="800" height="680" fill="none" role="img" aria-label="Conceptual illustration of isolated client workspaces converging into an immutable verification ledger">
+  <defs>
+    <!-- Ambient studio glow -->
+    <radialGradient id="coreGlow" cx="50%" cy="48%" r="46%">
+      <stop offset="0%" stop-color="#2282B5" stop-opacity="0.38" />
+      <stop offset="48%" stop-color="#176A9A" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#0A2334" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="prismHalo" cx="50%" cy="38%" r="28%">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.32" />
+      <stop offset="60%" stop-color="#176A9A" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0A2334" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Ledger strata gradients -->
+    <linearGradient id="plateTop1" x1="200" y1="380" x2="600" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2A6E94" stop-opacity="0.58" />
+      <stop offset="50%" stop-color="#194B69" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#10334A" stop-opacity="0.82" />
+    </linearGradient>
+
+    <linearGradient id="plateTop2" x1="200" y1="420" x2="600" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1C4F6E" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#0D2A3D" stop-opacity="0.88" />
+    </linearGradient>
+
+    <linearGradient id="plateTop3" x1="200" y1="460" x2="600" y2="580" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#143B52" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#0A2130" stop-opacity="0.92" />
+    </linearGradient>
+
+    <linearGradient id="plateEdge" x1="210" y1="440" x2="590" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.12" />
+      <stop offset="50%" stop-color="#A4D5EE" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.12" />
+    </linearGradient>
+
+    <!-- Central optical shield-prism gradients -->
+    <linearGradient id="shieldLeft" x1="305" y1="145" x2="400" y2="395" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A4D5EE" stop-opacity="0.34" />
+      <stop offset="45%" stop-color="#2282B5" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#0E334A" stop-opacity="0.62" />
+    </linearGradient>
+
+    <linearGradient id="shieldRight" x1="495" y1="145" x2="400" y2="395" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28" />
+      <stop offset="50%" stop-color="#176A9A" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#0B2638" stop-opacity="0.78" />
+    </linearGradient>
+
+    <linearGradient id="shieldRim" x1="400" y1="130" x2="400" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.9" />
+      <stop offset="45%" stop-color="#56B4E0" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#176A9A" stop-opacity="0.35" />
+    </linearGradient>
+
+    <!-- Inner verification pillars -->
+    <linearGradient id="pillarGlow" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.95" />
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.82" />
+      <stop offset="100%" stop-color="#176A9A" stop-opacity="0.45" />
+    </linearGradient>
+
+    <!-- Optical filaments -->
+    <linearGradient id="filamentLeft" x1="140" y1="190" x2="360" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.15" />
+      <stop offset="55%" stop-color="#7DD3FC" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.95" />
+    </linearGradient>
+
+    <linearGradient id="filamentRight" x1="660" y1="185" x2="440" y2="285" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.15" />
+      <stop offset="55%" stop-color="#7DD3FC" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.95" />
+    </linearGradient>
+
+    <linearGradient id="filamentLower" x1="165" y1="450" x2="375" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.15" />
+      <stop offset="60%" stop-color="#56B4E0" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.9" />
+    </linearGradient>
+
+    <linearGradient id="filamentLowerRight" x1="635" y1="445" x2="425" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.15" />
+      <stop offset="60%" stop-color="#56B4E0" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.9" />
+    </linearGradient>
+
+    <!-- Node glass fill -->
+    <linearGradient id="nodeGlass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#285E7D" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#103247" stop-opacity="0.88" />
+    </linearGradient>
+
+    <filter id="softBlur" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="12" />
+    </filter>
+  </defs>
+
+  <!-- Studio atmospheric glow -->
+  <ellipse cx="400" cy="330" rx="360" ry="300" fill="url(#coreGlow)" />
+  <circle cx="400" cy="270" r="185" fill="url(#prismHalo)" />
+
+  <!-- Architectural orbital geometry -->
+  <g opacity="0.55">
+    <ellipse cx="400" cy="328" rx="305" ry="156" transform="rotate(-14 400 328)" stroke="#86C5E3" stroke-opacity="0.16" stroke-width="1" />
+    <ellipse cx="400" cy="328" rx="242" ry="118" transform="rotate(11 400 328)" stroke="#86C5E3" stroke-opacity="0.14" stroke-width="1" stroke-dasharray="4 6" />
+    <circle cx="400" cy="300" r="248" stroke="#A4D5EE" stroke-opacity="0.07" stroke-width="1" />
+  </g>
+
+  <!-- Immutable Ledger Strata (stacked isometric verification plates) -->
+  <g>
+    <!-- Soft shadow beneath stack -->
+    <ellipse cx="400" cy="565" rx="195" ry="44" fill="#04111A" fill-opacity="0.55" filter="url(#softBlur)" />
+
+    <!-- Plate 3 (Bottom layer) -->
+    <path d="M400 442 L592 508 L400 574 L208 508 Z" fill="url(#plateTop3)" stroke="#56B4E0" stroke-opacity="0.22" stroke-width="1" />
+    <path d="M208 508 L400 574 L400 584 L208 518 Z" fill="#091E2C" fill-opacity="0.92" />
+    <path d="M592 508 L400 574 L400 584 L592 518 Z" fill="#071824" fill-opacity="0.95" />
+
+    <!-- Plate 2 (Middle layer) -->
+    <path d="M400 402 L592 468 L400 534 L208 468 Z" fill="url(#plateTop2)" stroke="#7DD3FC" stroke-opacity="0.28" stroke-width="1" />
+    <path d="M208 468 L400 534 L400 543 L208 477 Z" fill="#0E2E42" fill-opacity="0.9" />
+    <path d="M592 468 L400 534 L400 543 L592 477 Z" fill="#092130" fill-opacity="0.94" />
+
+    <!-- Plate 1 (Top active verification layer) -->
+    <path d="M400 362 L592 428 L400 494 L208 428 Z" fill="url(#plateTop1)" stroke="url(#plateEdge)" stroke-width="1.35" />
+    <path d="M208 428 L400 494 L400 502 L208 436 Z" fill="#184C6B" fill-opacity="0.88" />
+    <path d="M592 428 L400 494 L400 502 L592 436 Z" fill="#10364D" fill-opacity="0.92" />
+
+    <!-- Subtle inscribed ledger grid lines on top plate -->
+    <path d="M304 395 L496 461 M304 461 L496 395" stroke="#BAE6FD" stroke-opacity="0.12" stroke-width="1" />
+    <ellipse cx="400" cy="428" rx="92" ry="31" stroke="#7DD3FC" stroke-opacity="0.28" stroke-width="1" />
+  </g>
+
+  <!-- Luminous Optical Filaments from Isolated Client Nodes to Verification Core -->
+  <g>
+    <!-- Top-left node path -->
+    <path d="M168 206 C248 206, 286 248, 342 268" stroke="url(#filamentLeft)" stroke-width="1.75" stroke-linecap="round" />
+    <circle cx="256" cy="232" r="2.8" fill="#BAE6FD" />
+    <circle cx="304" cy="254" r="2" fill="#E0F2FE" fill-opacity="0.85" />
+
+    <!-- Top-right node path -->
+    <path d="M632 200 C552 200, 514 246, 458 266" stroke="url(#filamentRight)" stroke-width="1.75" stroke-linecap="round" />
+    <circle cx="546" cy="228" r="2.8" fill="#BAE6FD" />
+    <circle cx="496" cy="252" r="2" fill="#E0F2FE" fill-opacity="0.85" />
+
+    <!-- Bottom-left node path -->
+    <path d="M180 434 C248 432, 294 388, 350 350" stroke="url(#filamentLower)" stroke-width="1.6" stroke-linecap="round" />
+    <circle cx="272" cy="404" r="2.5" fill="#7DD3FC" />
+
+    <!-- Bottom-right node path -->
+    <path d="M620 430 C552 428, 506 386, 450 350" stroke="url(#filamentLowerRight)" stroke-width="1.6" stroke-linecap="round" />
+    <circle cx="528" cy="400" r="2.5" fill="#7DD3FC" />
+  </g>
+
+  <!-- Central Optical-Glass Shield Prism (Tamper-Evident Audit Core) -->
+  <g>
+    <!-- Base contact light ring -->
+    <ellipse cx="400" cy="426" rx="56" ry="18" fill="#38BDF8" fill-opacity="0.22" filter="url(#softBlur)" />
+    <ellipse cx="400" cy="426" rx="46" ry="14" stroke="#BAE6FD" stroke-opacity="0.5" stroke-width="1" />
+
+    <!-- Shield Outer Left & Right Facets -->
+    <path d="M400 132 L298 176 L298 280 C298 346 346 392 400 416 Z" fill="url(#shieldLeft)" />
+    <path d="M400 132 L502 176 L502 280 C502 346 454 392 400 416 Z" fill="url(#shieldRight)" />
+
+    <!-- Outer Beveled Frame -->
+    <path d="M400 132 L502 176 L502 280 C502 346 454 392 400 416 C346 392 298 346 298 280 L298 176 Z" stroke="url(#shieldRim)" stroke-width="1.6" />
+
+    <!-- Inner Architectural Facet -->
+    <path d="M400 152 L484 189 L484 277 C484 332 444 371 400 392 C356 371 316 332 316 277 L316 189 Z" stroke="#BAE6FD" stroke-opacity="0.28" stroke-width="1" />
+
+    <!-- Center vertical prism spine -->
+    <path d="M400 132 L400 416" stroke="#E0F2FE" stroke-opacity="0.32" stroke-width="1" />
+
+    <!-- Three Ascending Verification Light Pillars (symbolic ledger integrity) -->
+    <rect x="356" y="274" width="18" height="62" rx="9" fill="url(#pillarGlow)" />
+    <rect x="391" y="236" width="18" height="100" rx="9" fill="url(#pillarGlow)" />
+    <rect x="426" y="206" width="18" height="130" rx="9" fill="url(#pillarGlow)" />
+
+    <!-- Subtle glass specular diagonal sheen -->
+    <path d="M312 186 L400 148 L430 161 L312 248 Z" fill="#FFFFFF" fill-opacity="0.09" />
+  </g>
+
+  <!-- Isolated Client Workspace Satellite Nodes (4 symmetric architectural tiles) -->
+  <!-- Node 1: Top-Left -->
+  <g transform="translate(106 168)">
+    <rect x="0" y="0" width="66" height="66" rx="16" fill="url(#nodeGlass)" stroke="#86C5E3" stroke-opacity="0.45" stroke-width="1.2" />
+    <rect x="14" y="16" width="38" height="8" rx="4" fill="#A4D5EE" fill-opacity="0.55" />
+    <rect x="14" y="30" width="26" height="6" rx="3" fill="#7DD3FC" fill-opacity="0.32" />
+    <circle cx="48" cy="46" r="5" fill="#38BDF8" fill-opacity="0.8" />
+  </g>
+
+  <!-- Node 2: Top-Right -->
+  <g transform="translate(628 164)">
+    <rect x="0" y="0" width="66" height="66" rx="16" fill="url(#nodeGlass)" stroke="#86C5E3" stroke-opacity="0.45" stroke-width="1.2" />
+    <circle cx="33" cy="27" r="10" stroke="#BAE6FD" stroke-opacity="0.7" stroke-width="1.5" />
+    <circle cx="33" cy="27" r="4" fill="#38BDF8" />
+    <rect x="17" y="45" width="32" height="5" rx="2.5" fill="#A4D5EE" fill-opacity="0.45" />
+  </g>
+
+  <!-- Node 3: Bottom-Left -->
+  <g transform="translate(116 402)">
+    <rect x="0" y="0" width="64" height="64" rx="16" fill="url(#nodeGlass)" stroke="#86C5E3" stroke-opacity="0.38" stroke-width="1.2" />
+    <rect x="15" y="18" width="34" height="10" rx="4" stroke="#BAE6FD" stroke-opacity="0.55" stroke-width="1.2" />
+    <rect x="15" y="35" width="34" height="10" rx="4" stroke="#7DD3FC" stroke-opacity="0.38" stroke-width="1.2" />
+    <circle cx="22" cy="23" r="2.2" fill="#38BDF8" />
+    <circle cx="22" cy="40" r="2.2" fill="#7DD3FC" />
+  </g>
+
+  <!-- Node 4: Bottom-Right -->
+  <g transform="translate(620 398)">
+    <rect x="0" y="0" width="64" height="64" rx="16" fill="url(#nodeGlass)" stroke="#86C5E3" stroke-opacity="0.38" stroke-width="1.2" />
+    <path d="M21 40 L29 31 L36 36 L44 23" stroke="#BAE6FD" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="44" cy="23" r="3" fill="#38BDF8" />
+    <rect x="16" y="46" width="32" height="4" rx="2" fill="#A4D5EE" fill-opacity="0.35" />
+  </g>
+</svg>

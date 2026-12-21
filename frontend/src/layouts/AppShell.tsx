@@ -185,25 +185,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Dedicated standalone layout for Sign In — never leak sidebar, top bar, or stale user info.
   if (isLoginRoute) {
-    return (
-      <div className={dark ? "dark" : ""}>
-        <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-          <div className="fixed top-4 right-4 z-20">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="p-2 rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-sm transition-colors"
-              aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-            >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-          </div>
-          <main id="main-content" className="flex-1 flex items-center justify-center p-4 sm:p-6">
-            {children}
-          </main>
-        </div>
-      </div>
-    );
+    return <>{children}</>;
   }
 
   // Prevent flickering or flashing protected content while auth initializes or redirects to /login.
@@ -261,9 +243,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               href="/"
               className="flex items-center gap-2 font-semibold tracking-tight text-[15px] text-[#102B3F] dark:text-slate-100"
+              aria-label="VERIDOX Home"
             >
-              <ShieldCheck className="h-5 w-5 text-[#0F766E]" />
-              <span>VERIDOX</span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/images/veridox-logo-light.svg"
+                alt="VERIDOX"
+                className="h-9 w-auto max-w-[160px] object-contain dark:hidden"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/images/veridox-logo-dark.svg"
+                alt="VERIDOX"
+                className="hidden h-9 w-auto max-w-[160px] object-contain dark:block"
+              />
             </Link>
             <button
               type="button"

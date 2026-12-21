@@ -1,0 +1,131 @@
+.brandPanel {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  min-height: 460px;
+  border-radius: 26px;
+  background:
+    radial-gradient(ellipse at 72% 62%, #185574 0, transparent 58%),
+    linear-gradient(155deg, #102f43, #0a2334 72%);
+  color: #ffffff;
+  padding: clamp(28px, 3.2vw, 48px) clamp(28px, 3.4vw, 52px) 68px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 0 24px 60px -18px rgba(10, 35, 52, 0.35);
+}
+
+.brandPanel::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image:
+    linear-gradient(#ffffff05 1px, transparent 1px),
+    linear-gradient(90deg, #ffffff05 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: linear-gradient(transparent 8%, black 92%);
+  mask-image: linear-gradient(transparent 8%, black 92%);
+}
+
+.heroCopy {
+  position: relative;
+  max-width: 520px;
+  z-index: 2;
+}
+
+.heroCopy h2 {
+  font-size: clamp(28px, 2.7vw, 44px);
+  font-weight: 700;
+  line-height: 1.14;
+  letter-spacing: -0.04em;
+  margin: 0 0 12px;
+  color: #ffffff;
+}
+
+.heroCopy h2 span {
+  color: #a4d5ee;
+}
+
+.heroCopy p {
+  color: #bed0db;
+  max-width: 420px;
+  font-size: clamp(14px, 1vw, 16px);
+  line-height: 1.6;
+  margin: 0;
+}
+
+.artworkStage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  margin: 8px 0;
+  z-index: 1;
+}
+
+.artworkImage {
+  width: 100%;
+  max-width: 540px;
+  max-height: clamp(240px, 44vh, 420px);
+  height: auto;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+}
+
+.brandFooter {
+  position: absolute;
+  bottom: 24px;
+  left: clamp(32px, 3.6vw, 56px);
+  right: clamp(32px, 3.6vw, 56px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #9fb8c7;
+  font-size: 12px;
+}
+
+.smallMark {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+@media (max-width: 1200px) {
+  .brandPanel {
+    padding: 32px 28px 68px;
+  }
+  .artworkImage {
+    max-width: 440px;
+    max-height: 380px;
+  }
+  .brandFooter {
+    left: 28px;
+    right: 28px;
+  }
+}
+
+@media (max-height: 760px) and (min-width: 1024px) {
+  .brandPanel {
+    padding: 26px 34px 60px;
+  }
+  .heroCopy h2 {
+    font-size: 30px;
+    margin-bottom: 8px;
+  }
+  .artworkStage {
+    min-height: 220px;
+    margin: 6px 0;
+  }
+  .artworkImage {
+    max-height: 320px;
+  }
+  .brandFooter {
+    bottom: 18px;
+  }
+}
