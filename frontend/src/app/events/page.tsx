@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ChevronLeft,
@@ -76,8 +76,10 @@ export default function EventsPage() {
   const [pageSize, setPageSize] = useState(35);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const reqIdRef = useRef(0);
 
   const loadAll = useCallback(async (opts?: { q?: string; category?: string; clientId?: string }) => {
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -90,6 +92,7 @@ export default function EventsPage() {
         apiFetch<EventItem[]>(`/events?${params.toString()}`),
         apiFetch<AnomalyItem[]>("/anomalies").catch(() => [] as AnomalyItem[]),
       ]);
+      if (reqId !== reqIdRef.current) return;
       const scopedEvents =
         opts?.clientId && opts.clientId !== "all"
           ? evs.filter((ev) => ev.client_id === opts.clientId)
@@ -98,14 +101,18 @@ export default function EventsPage() {
       setAnomalies(anoms);
       setPendingNewCount(0);
     } catch (err) {
+      if (reqId !== reqIdRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load events");
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     setClientFilter(activeClientId);
+    setPage(0);
   }, [activeClientId, workspaceVersion]);
 
   useEffect(() => {

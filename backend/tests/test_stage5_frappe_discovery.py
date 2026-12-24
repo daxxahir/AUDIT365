@@ -171,8 +171,10 @@ def test_events_unlimited_and_incremental_frappe_sync(monkeypatch) -> None:
             length = int(params.get("limit_page_length", 500))
             return SimpleNamespace(status_code=200, json=lambda: {"data": rows[start : start + length]})
 
-    monkeypatch.setattr(systems_api, "validate_outbound_url", lambda url, allow_private=False: url.rstrip("/"))
-    monkeypatch.setattr(systems_api.httpx, "Client", FakeClient)
+    from app.services import sync_engine
+
+    monkeypatch.setattr(sync_engine, "validate_outbound_url", lambda url, allow_private=False: url.rstrip("/"))
+    monkeypatch.setattr(sync_engine.httpx, "Client", FakeClient)
 
     # First sync: seeded from seed-0519 (10:08:39), skips seed-0519, ingests only new-001
     sync1 = client.post(f"/api/v1/systems/{s['id']}/sync", headers=hdr)
@@ -197,3 +199,166 @@ def test_events_unlimited_and_incremental_frappe_sync(monkeypatch) -> None:
 
     all_evs_after = client.get(f"/api/v1/events?system_id={s['id']}", headers=hdr).json()
     assert len(all_evs_after) == 522
+
+
+def test_discover_inventory_handles_long_names_and_bulk_inserts(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app.api.v1 import discovery as discovery_api
+
+    client = TestClient(app)
+    client.post(
+        "/api/v1/auth/bootstrap",
+        json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
+    )
+    tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"},
+    ).json()["access_token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    c = client.post("/api/v1/clients", headers=hdr, json={"client_code": "DISC1", "company_name": "Discovery Co"}).json()
+    e = client.post("/api/v1/engagements", headers=hdr, json={"client_id": c["id"], "title": "Discovery Audit"}).json()
+    s = client.post(
+        "/api/v1/systems",
+        headers=hdr,
+        json={"client_id": c["id"], "engagement_id": e["id"], "name": "Frappe Inv", "system_type": "erp"},
+    ).json()
+    conn = client.post(
+        "/api/v1/connectors",
+        headers=hdr,
+        json={
+            "client_id": c["id"],
+            "engagement_id": e["id"],
+            "system_id": s["id"],
+            "connector_type": "frappe",
+            "name": "Frappe Inv Conn",
+            "config": {"base_url": "https://erp.example.com", "allow_private_network": False},
+        },
+    )
+    assert conn.status_code == 201, conn.text
+
+    long_file_name = "very_long_file_" + ("x" * 300) + ".pdf"
+    long_attached = "DOC-" + ("y" * 300)
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url: str, params: dict | None = None):
+            params = params or {}
+            start = int(params.get("limit_start", 0))
+            if start > 0:
+                return SimpleNamespace(status_code=200, json=lambda: {"data": []})
+            if url == "/api/resource/DocType":
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"data": [{"name": "Sales Invoice", "module": "Accounts", "owner": "Administrator", "modified_by": "Administrator", "modified": "2026-12-24 10:00:00"}]},
+                )
+            if url == "/api/resource/Custom Field":
+                return SimpleNamespace(status_code=200, json=lambda: {"data": []})
+            if url == "/api/resource/DocField":
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"data": [{"name": "df-1", "parent": "Sales Invoice", "fieldname": "grand_total", "label": "Grand Total", "fieldtype": "Currency", "owner": "Administrator", "modified_by": "Administrator", "modified": "2026-12-24 10:00:00"}]},
+                )
+            if url == "/api/resource/File":
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"data": [{"name": "file-1", "file_name": long_file_name, "file_url": "/files/long.pdf", "file_size": 1024, "attached_to_doctype": "Sales Invoice", "attached_to_name": long_attached, "owner": "Administrator", "modified_by": "Administrator", "modified": "2026-12-24 10:00:00"}]},
+                )
+            return SimpleNamespace(status_code=200, json=lambda: {"data": []})
+
+    monkeypatch.setattr(discovery_api, "validate_outbound_url", lambda url, allow_private=False: url.rstrip("/"))
+    monkeypatch.setattr(discovery_api.httpx, "AsyncClient", FakeAsyncClient)
+
+    res = client.post(f"/api/v1/systems/{s['id']}/discover-inventory", headers=hdr)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["forms_count"] == 1
+    assert body["fields_count"] == 1
+    assert body["files_count"] == 1
+
+    summary = client.get(f"/api/v1/systems/{s['id']}/inventory-summary", headers=hdr)
+    assert summary.status_code == 200, summary.text
+    s_body = summary.json()
+    assert len(s_body["forms"]) == 1
+    assert len(s_body["fields"]) == 1
+    assert len(s_body["files"]) == 1
+
+
+def test_discover_inventory_background_mode_and_job_status(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app.api.v1 import discovery as discovery_api
+
+    client = TestClient(app)
+    client.post(
+        "/api/v1/auth/bootstrap",
+        json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"},
+    )
+    tok = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"},
+    ).json()["access_token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    c = client.post("/api/v1/clients", headers=hdr, json={"client_code": "BG1", "company_name": "BG Co"}).json()
+    e = client.post("/api/v1/engagements", headers=hdr, json={"client_id": c["id"], "title": "BG Audit"}).json()
+    s = client.post(
+        "/api/v1/systems",
+        headers=hdr,
+        json={"client_id": c["id"], "engagement_id": e["id"], "name": "Frappe BG", "system_type": "erp"},
+    ).json()
+    conn = client.post(
+        "/api/v1/connectors",
+        headers=hdr,
+        json={
+            "client_id": c["id"],
+            "engagement_id": e["id"],
+            "system_id": s["id"],
+            "connector_type": "frappe",
+            "name": "Frappe BG Conn",
+            "config": {"base_url": "https://erp.example.com", "allow_private_network": False},
+        },
+    )
+    assert conn.status_code == 201, conn.text
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url: str, params: dict | None = None):
+            params = params or {}
+            if int(params.get("limit_start", 0)) > 0:
+                return SimpleNamespace(status_code=200, json=lambda: {"data": []})
+            if url == "/api/resource/DocType":
+                return SimpleNamespace(status_code=200, json=lambda: {"data": [{"name": "Customer"}]})
+            if url == "/api/resource/DocField":
+                return SimpleNamespace(status_code=200, json=lambda: {"data": [{"name": "f1", "parent": "Customer", "fieldname": "customer_name", "fieldtype": "Data"}]})
+            return SimpleNamespace(status_code=200, json=lambda: {"data": []})
+
+    monkeypatch.setattr(discovery_api, "validate_outbound_url", lambda url, allow_private=False: url.rstrip("/"))
+    monkeypatch.setattr(discovery_api.httpx, "AsyncClient", FakeAsyncClient)
+
+    start_res = client.post(f"/api/v1/systems/{s['id']}/discover-inventory?background=true", headers=hdr)
+    assert start_res.status_code == 202, start_res.text
+    job_id = start_res.json()["job_id"]
+
+    job_res = client.get(f"/api/v1/discovery/systems/{s['id']}/jobs/{job_id}", headers=hdr)
+    assert job_res.status_code == 200, job_res.text
+    j_body = job_res.json()
+    assert j_body["status"] == "completed"
+    assert j_body["forms_count"] == 1
+    assert j_body["fields_count"] == 1
+    assert j_body["files_count"] == 0

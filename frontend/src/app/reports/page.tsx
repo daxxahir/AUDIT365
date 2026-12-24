@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarClock, Copy, Download, Eye, FileCode2, FileText, Play, Plus, Save, Trash2, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CalendarClock, Copy, Download, Eye, FileCode2, FileText, Pencil, Play, Plus, Printer, Save, Trash2, X } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
 import { DeleteConfirmDialog, type DeleteMode } from "@/components/DeleteConfirmDialog";
 import { EmptyState, LoadingState } from "@/components/EmptyState";
@@ -64,6 +64,7 @@ interface ReportField {
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api/v1";
+const EXECUTIVE_TEMPLATE_NAME = "Cypraon 1-Page Executive Audit Report";
 
 export default function ReportsPage() {
   const { activeClientId, isAllClients, workspaceVersion } = useClientWorkspace();
@@ -106,11 +107,20 @@ export default function ReportsPage() {
   const [activeTplId, setActiveTplId] = useState("");
   const [tplName, setTplName] = useState("");
   const [tplHtml, setTplHtml] = useState("");
+  const [tplReportType, setTplReportType] = useState<"monthly" | "quarterly" | "yearly" | "custom" | "executive_summary">("monthly");
+  const [tplClientId, setTplClientId] = useState("");
+  const [isCreatingTemplate, setIsCreatingTemplate] = useState(false);
+  const [isEditingTemplate, setIsEditingTemplate] = useState(false);
+  const [inlinePreviewHtml, setInlinePreviewHtml] = useState<string | null>(null);
+  const [inlinePreviewLoading, setInlinePreviewLoading] = useState(false);
+  const [inlinePreviewError, setInlinePreviewError] = useState<string | null>(null);
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
 
-  // Delete confirmation state (supports soft & hard delete for runs and schedules)
+  // Delete confirmation state (supports soft & hard delete for runs, schedules, and templates)
   const [pendingDelete, setPendingDelete] = useState<
     | { kind: "run"; id: string; label: string }
     | { kind: "schedule"; id: string; label: string }
+    | { kind: "template"; id: string; label: string }
     | null
   >(null);
   const [deleting, setDeleting] = useState(false);
@@ -118,6 +128,70 @@ export default function ReportsPage() {
   // Preview modal
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("Report Preview");
+  const printCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      printCleanupRef.current?.();
+    };
+  }, []);
+
+  const handlePrintPreview = useCallback((html: string) => {
+    printCleanupRef.current?.();
+
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("sandbox", "allow-modals allow-same-origin");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.title = "Report Print Frame";
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.style.opacity = "0";
+    iframe.style.pointerEvents = "none";
+
+    let printed = false;
+    let cleaned = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      iframe.remove();
+      if (printCleanupRef.current === cleanup) {
+        printCleanupRef.current = null;
+      }
+    };
+
+    printCleanupRef.current = cleanup;
+    fallbackTimer = setTimeout(cleanup, 60_000);
+
+    iframe.addEventListener("load", () => {
+      if (printed || cleaned) return;
+      printed = true;
+      const win = iframe.contentWindow;
+      if (!win) {
+        cleanup();
+        return;
+      }
+      win.addEventListener("afterprint", cleanup, { once: true });
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        cleanup();
+      }
+    });
+
+    iframe.srcdoc = html;
+    document.body.appendChild(iframe);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -140,12 +214,16 @@ export default function ReportsPage() {
         setSchClientId((p) => p || cl[0].id);
       }
       if (tpls.length > 0) {
-        setGenTemplateId((p) => p || tpls[0].id);
-        setSchTemplateId((p) => p || tpls[0].id);
-        if (!activeTplId) {
-          setActiveTplId(tpls[0].id);
-          setTplName(tpls[0].name);
-          setTplHtml(tpls[0].html_template);
+        const preferredTpl =
+          tpls.find((t) => t.name === EXECUTIVE_TEMPLATE_NAME) ||
+          tpls.find((t) => t.is_default) ||
+          tpls[0];
+        setGenTemplateId((p) => (p && tpls.some((t) => t.id === p) ? p : preferredTpl.id));
+        setSchTemplateId((p) => (p && tpls.some((t) => t.id === p) ? p : preferredTpl.id));
+        if (!activeTplId || !tpls.some((t) => t.id === activeTplId)) {
+          setActiveTplId(preferredTpl.id);
+          setTplName(preferredTpl.name);
+          setTplHtml(preferredTpl.html_template);
         }
       }
     } catch (err) {
@@ -158,6 +236,42 @@ export default function ReportsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const previewClientId = genClientId || clients[0]?.id || "";
+
+  useEffect(() => {
+    if (tab !== "templates" || isEditingTemplate || !activeTplId) return;
+    if (!previewClientId) {
+      setInlinePreviewHtml(tplHtml || null);
+      setInlinePreviewError(null);
+      return;
+    }
+    let cancelled = false;
+    setInlinePreviewLoading(true);
+    setInlinePreviewError(null);
+    apiFetch<{ html: string }>(
+      `/report-templates/${activeTplId}/preview?client_id=${previewClientId}&report_type=monthly`,
+      { method: "POST" },
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setInlinePreviewHtml(res.html);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setInlinePreviewError(err instanceof Error ? err.message : "Preview failed");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setInlinePreviewLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, isEditingTemplate, activeTplId, previewClientId, previewRefreshKey, tplHtml]);
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c.company_name])), [clients]);
   const tplMap = useMemo(() => new Map(templates.map((t) => [t.id, t.name])), [templates]);
@@ -266,13 +380,26 @@ export default function ReportsPage() {
       const endpoint =
         pendingDelete.kind === "run"
           ? `/report-runs/${pendingDelete.id}?mode=${mode}`
-          : `/report-schedules/${pendingDelete.id}?mode=${mode}`;
+          : pendingDelete.kind === "schedule"
+            ? `/report-schedules/${pendingDelete.id}?mode=${mode}`
+            : `/report-templates/${pendingDelete.id}?mode=${mode}`;
       await apiFetch(endpoint, { method: "DELETE" });
+      const kindLabel =
+        pendingDelete.kind === "run"
+          ? "report"
+          : pendingDelete.kind === "schedule"
+            ? "schedule"
+            : "template";
       setMessage(
         mode === "soft"
-          ? `Archived ${pendingDelete.kind === "run" ? "report" : "schedule"} "${pendingDelete.label}".`
-          : `Permanently deleted ${pendingDelete.kind === "run" ? "report" : "schedule"} "${pendingDelete.label}".`,
+          ? `Archived ${kindLabel} "${pendingDelete.label}".`
+          : `Permanently deleted ${kindLabel} "${pendingDelete.label}".`,
       );
+      if (pendingDelete.kind === "template" && activeTplId === pendingDelete.id) {
+        setActiveTplId("");
+        setTplName("");
+        setTplHtml("");
+      }
       setPendingDelete(null);
       await load();
     } catch (err) {
@@ -282,7 +409,58 @@ export default function ReportsPage() {
     }
   }
 
+  function handleStartNewTemplate() {
+    const starter = templates.find((t) => t.is_default) || templates[0];
+    setIsCreatingTemplate(true);
+    setIsEditingTemplate(true);
+    setActiveTplId("");
+    setTplName("New Custom Audit Template");
+    setTplReportType("monthly");
+    setTplClientId(isAllClients ? "" : activeClientId);
+    setTplHtml(
+      starter?.html_template ||
+        `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>{{client.company_name}} — Audit Report</title></head>\n<body>\n  <h1>{{client.company_name}} — {{report.type}} Report</h1>\n  <p>Period: {{period.label}} | Ref: {{report.ref_id}}</p>\n  <p>{{summary.executive}}</p>\n  {{systems_table}}\n  {{alerts_table}}\n  {{findings_table}}\n</body>\n</html>`,
+    );
+    setError(null);
+    setMessage(null);
+  }
+
+  async function handleCreateTemplate() {
+    if (!tplName.trim() || !tplHtml.trim()) {
+      setError("Template name and HTML content are required.");
+      return;
+    }
+    setError(null);
+    setMessage(null);
+    try {
+      const created = await apiFetch<ReportTemplate>("/report-templates", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: tplClientId || null,
+          name: tplName.trim(),
+          report_type: tplReportType,
+          html_template: tplHtml,
+          selected_fields: fields.map((f) => f.key),
+        }),
+      });
+      setIsCreatingTemplate(false);
+      setIsEditingTemplate(false);
+      setActiveTplId(created.id);
+      setTplName(created.name);
+      setTplHtml(created.html_template);
+      setMessage(`Template "${created.name}" created.`);
+      setPreviewRefreshKey((k) => k + 1);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create template");
+    }
+  }
+
   async function handleSaveTemplate() {
+    if (isCreatingTemplate) {
+      await handleCreateTemplate();
+      return;
+    }
     if (!activeTplId) return;
     setError(null);
     setMessage(null);
@@ -292,6 +470,7 @@ export default function ReportsPage() {
         body: JSON.stringify({ name: tplName, html_template: tplHtml }),
       });
       setMessage("Template saved (new version recorded; historical reports remain unchanged).");
+      setPreviewRefreshKey((k) => k + 1);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save template");
@@ -301,25 +480,12 @@ export default function ReportsPage() {
   async function handleDuplicateTemplate(id: string) {
     setError(null);
     const copy = await apiFetch<ReportTemplate>(`/report-templates/${id}/duplicate`, { method: "POST" });
+    setIsCreatingTemplate(false);
     setActiveTplId(copy.id);
     setTplName(copy.name);
     setTplHtml(copy.html_template);
     setMessage(`Duplicated template as "${copy.name}".`);
     await load();
-  }
-
-  async function handlePreviewTemplate() {
-    if (!activeTplId || !genClientId) return;
-    try {
-      const res = await apiFetch<{ html: string }>(
-        `/report-templates/${activeTplId}/preview?client_id=${genClientId}&report_type=monthly`,
-        { method: "POST" },
-      );
-      setPreviewTitle(`${tplName} — Live Preview`);
-      setPreviewHtml(res.html);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Preview failed");
-    }
   }
 
   return (
@@ -529,10 +695,20 @@ export default function ReportsPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-12 items-start">
           <div className="lg:col-span-4 space-y-2">
+            <div className="flex items-center justify-between gap-2 pb-1">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Templates ({templates.length})
+              </span>
+              <button type="button" onClick={handleStartNewTemplate} className="vx-btn-primary">
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Template</span>
+              </button>
+            </div>
             {templates.map((t) => (
               <div
                 key={t.id}
                 onClick={() => {
+                  setIsCreatingTemplate(false);
                   setActiveTplId(t.id);
                   setTplName(t.name);
                   setTplHtml(t.html_template);
@@ -541,107 +717,243 @@ export default function ReportsPage() {
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
+                    setIsCreatingTemplate(false);
                     setActiveTplId(t.id);
                     setTplName(t.name);
                     setTplHtml(t.html_template);
                   }
                 }}
-                className={`vx-card p-3.5 cursor-pointer ${activeTplId === t.id ? "ring-2 ring-[#102B3F]" : ""}`}
+                className={`vx-card p-3.5 cursor-pointer ${!isCreatingTemplate && activeTplId === t.id ? "ring-2 ring-[#102B3F]" : ""}`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[13px]">{t.name}</span>
                   <span className="text-[11px] font-mono text-slate-500">v{t.version}</span>
                 </div>
-                <div className="flex items-center justify-between mt-1.5">
-                  <span className="text-[11px] text-slate-500">{t.is_default ? "Default Cypraon Template" : "Custom Template"}</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleDuplicateTemplate(t.id);
-                    }}
-                    className="text-[11px] text-[#102B3F] hover:underline inline-flex items-center gap-1"
-                  >
-                    <Copy className="h-3 w-3" />
-                    <span>Duplicate</span>
-                  </button>
+                <div className="flex items-center justify-between gap-2 mt-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {t.name === EXECUTIVE_TEMPLATE_NAME && (
+                      <span className="inline-flex items-center rounded-full border border-[#BEDBFF] bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-semibold text-[#165188]">
+                        1-Page Executive
+                      </span>
+                    )}
+                    {t.is_default ? (
+                      <span className="inline-flex items-center rounded-full border border-[#5EE9B5] bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#006045]">
+                        Default
+                      </span>
+                    ) : t.name !== EXECUTIVE_TEMPLATE_NAME ? (
+                      <span className="text-[11px] text-slate-500">Custom Template</span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDuplicateTemplate(t.id);
+                      }}
+                      className="text-[11px] text-[#102B3F] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>Duplicate</span>
+                    </button>
+                    {!t.is_default && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingDelete({ kind: "template", id: t.id, label: t.name });
+                        }}
+                        className="text-[11px] text-rose-600 hover:text-rose-700 hover:underline inline-flex items-center gap-1"
+                        aria-label={`Delete template ${t.name}`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Delete</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
-
-            <div className="vx-card p-3.5 space-y-2">
-              <div className="text-xs font-semibold text-slate-800">Dynamic Field Registry (Click to insert)</div>
-              <div className="max-h-64 overflow-y-auto space-y-1">
-                {fields.map((f) => (
-                  <button
-                    key={f.key}
-                    type="button"
-                    onClick={() => setTplHtml((prev) => `${prev}\n{{${f.key}}}`)}
-                    className="w-full text-left px-2 py-1 rounded hover:bg-[#F1F5F9] text-[11px] flex items-center justify-between gap-2"
-                    title={f.description}
-                  >
-                    <span className="font-medium text-slate-700">{f.label}</span>
-                    <code className="font-mono text-[10px] text-[#0F766E]">{`{{${f.key}}}`}</code>
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
           <div className="lg:col-span-8 vx-card p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <input value={tplName} onChange={(e) => setTplName(e.target.value)} className="vx-input max-w-sm font-semibold" />
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                <input
+                  value={tplName}
+                  onChange={(e) => setTplName(e.target.value)}
+                  placeholder="Template name"
+                  className="vx-input max-w-xs font-semibold"
+                />
+                {isCreatingTemplate && (
+                  <>
+                    <select
+                      value={tplClientId}
+                      onChange={(e) => setTplClientId(e.target.value)}
+                      className="vx-input w-auto text-xs"
+                      aria-label="Template client scope"
+                    >
+                      <option value="">Global (All Clients)</option>
+                      {clients.map((c) => (
+                        <option key={c.id} value={c.id}>{c.company_name}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={tplReportType}
+                      onChange={(e) => setTplReportType(e.target.value as typeof tplReportType)}
+                      className="vx-input w-auto text-xs"
+                      aria-label="Template report type"
+                    >
+                      <option value="monthly">Monthly</option>
+                      <option value="quarterly">Quarterly</option>
+                      <option value="yearly">Yearly</option>
+                      <option value="custom">Custom</option>
+                      <option value="executive_summary">Executive Summary</option>
+                    </select>
+                  </>
+                )}
+              </div>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => void handlePreviewTemplate()} className="vx-btn-secondary">
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>Live Preview</span>
-                </button>
+                {isCreatingTemplate ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCreatingTemplate(false);
+                      setIsEditingTemplate(false);
+                      const fallback = templates[0];
+                      if (fallback) {
+                        setActiveTplId(fallback.id);
+                        setTplName(fallback.name);
+                        setTplHtml(fallback.html_template);
+                      }
+                    }}
+                    className="vx-btn-secondary"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Cancel</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingTemplate((prev) => !prev)}
+                      className="vx-btn-secondary"
+                    >
+                      {isEditingTemplate ? (
+                        <>
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>Live Preview</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Edit Template</span>
+                        </>
+                      )}
+                    </button>
+                    {(() => {
+                      const activeTpl = templates.find((t) => t.id === activeTplId);
+                      return activeTpl && !activeTpl.is_default ? (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete({ kind: "template", id: activeTpl.id, label: activeTpl.name })}
+                          className="vx-btn-danger-outline"
+                          aria-label={`Delete template ${activeTpl.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      ) : null;
+                    })()}
+                  </>
+                )}
                 <button type="button" onClick={() => void handleSaveTemplate()} className="vx-btn-primary">
                   <Save className="h-3.5 w-3.5" />
-                  <span>Save Template</span>
+                  <span>{isCreatingTemplate ? "Create Template" : "Save Template"}</span>
                 </button>
               </div>
             </div>
-            <textarea
-              value={tplHtml}
-              onChange={(e) => setTplHtml(e.target.value)}
-              rows={20}
-              className="w-full rounded-md border border-slate-300 p-3 font-mono text-xs text-slate-800 focus:border-[#102B3F] focus:outline-none"
-            />
+            {isEditingTemplate ? (
+              <textarea
+                value={tplHtml}
+                onChange={(e) => setTplHtml(e.target.value)}
+                rows={20}
+                className="w-full rounded-md border border-slate-300 p-3 font-mono text-xs text-slate-800 focus:border-[#102B3F] focus:outline-none"
+              />
+            ) : inlinePreviewError ? (
+              <AlertBanner variant="error">{inlinePreviewError}</AlertBanner>
+            ) : inlinePreviewLoading && !inlinePreviewHtml ? (
+              <div className="flex items-center justify-center h-[640px] rounded-md border border-slate-200 bg-[#F8FAFC] text-xs text-slate-500">
+                Rendering live preview...
+              </div>
+            ) : (
+              <iframe
+                title="Template Live Preview"
+                srcDoc={inlinePreviewHtml ?? tplHtml}
+                sandbox=""
+                className="w-full h-[640px] rounded-md border border-slate-300 bg-[#F1F5F9]"
+              />
+            )}
           </div>
         </div>
       )}
 
       {previewHtml !== null && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-2xl w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-[#E2E8F0]">
               <h3 className="font-semibold text-sm text-slate-900">{previewTitle}</h3>
-              <button type="button" onClick={() => setPreviewHtml(null)} className="p-1 rounded hover:bg-slate-100">
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePrintPreview(previewHtml)}
+                  className="vx-btn-secondary"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Print / Save PDF</span>
+                </button>
+                <button type="button" onClick={() => setPreviewHtml(null)} className="p-1.5 rounded hover:bg-slate-100" aria-label="Close preview">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <iframe title="Report Preview" srcDoc={previewHtml} sandbox="" className="flex-1 w-full bg-white" />
+            <iframe title="Report Preview" srcDoc={previewHtml} sandbox="" className="flex-1 w-full bg-[#F1F5F9]" />
           </div>
         </div>
       )}
 
       <DeleteConfirmDialog
         open={Boolean(pendingDelete)}
-        title={pendingDelete?.kind === "run" ? "Delete Generated Report" : "Delete Report Schedule"}
+        title={
+          pendingDelete?.kind === "run"
+            ? "Delete Generated Report"
+            : pendingDelete?.kind === "schedule"
+              ? "Delete Report Schedule"
+              : "Delete Report Template"
+        }
         itemName={pendingDelete?.label}
         description={
           pendingDelete?.kind === "run"
             ? "Choose whether to archive this report (soft delete) or permanently remove it from the database."
-            : "Choose whether to deactivate this schedule (soft delete) or permanently remove it."
+            : pendingDelete?.kind === "schedule"
+              ? "Choose whether to deactivate this schedule (soft delete) or permanently remove it."
+              : "Choose whether to archive this template (soft delete) or permanently remove it from the database."
         }
         supportsSoftDelete
         defaultMode="soft"
-        softLabel={pendingDelete?.kind === "run" ? "Soft Delete (Archive Report)" : "Soft Delete (Pause Schedule)"}
+        softLabel={
+          pendingDelete?.kind === "run"
+            ? "Soft Delete (Archive Report)"
+            : pendingDelete?.kind === "schedule"
+              ? "Soft Delete (Pause Schedule)"
+              : "Soft Delete (Archive Template)"
+        }
         softDescription={
           pendingDelete?.kind === "run"
             ? "Marks the report as archived while retaining its audit history."
-            : "Deactivates the schedule without deleting historical configuration."
+            : pendingDelete?.kind === "schedule"
+              ? "Deactivates the schedule without deleting historical configuration."
+              : "Hides the template from active lists while preserving historical reports that used it."
         }
         hardLabel="Hard Delete (Permanent)"
         hardDescription="Permanently deletes this record from the database. Cannot be undone."

@@ -23,4 +23,9 @@ CELERY_BEAT_SCHEDULE: dict[str, dict] = {
         "schedule": crontab(minute="*/15"),
         "options": {"queue": "event_processing"},
     },
+    "veridox-auto-sync-all-systems": {
+        "task": "veridox.sync.all_systems",
+        "schedule": crontab(minute=0, hour="*/3"),
+        "options": {"queue": "event_processing"},
+    },
 }

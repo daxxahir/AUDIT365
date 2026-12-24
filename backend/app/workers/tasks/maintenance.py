@@ -125,3 +125,18 @@ def run_due_report_schedules_task() -> dict[str, int]:
             db.commit()
             executed += 1
     return {"executed_schedules": executed}
+
+
+@celery_app.task(
+    name="veridox.sync.all_systems",
+    queue="event_processing",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=3,
+)
+def sync_all_systems_task() -> dict:
+    """Automatically synchronize all active connected systems across all clients every 3 hours."""
+    from app.services.sync_engine import sync_all_active_systems
+
+    with SessionLocal() as db:
+        return sync_all_active_systems(db)

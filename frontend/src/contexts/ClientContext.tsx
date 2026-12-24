@@ -188,16 +188,13 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
     (clientId: string) => {
       if (!user) return;
       const valid = clientId === ALL_CLIENTS_ID || clients.some((c) => c.id === clientId);
-      if (!valid) return;
-      setActiveClientId((prev) => {
-        if (prev === clientId) return prev;
-        setWorkspaceVersion((v) => v + 1);
-        return clientId;
-      });
+      if (!valid || clientId === activeClientId) return;
+      setActiveClientId(clientId);
+      setWorkspaceVersion((v) => v + 1);
       persistActiveId(user.id, clientId);
       pushRecentId(user.id, clientId);
     },
-    [user, clients, persistActiveId, pushRecentId],
+    [user, clients, activeClientId, persistActiveId, pushRecentId],
   );
 
   const activeClient = useMemo(

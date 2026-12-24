@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ExternalLink, FileCheck2, Plus, Server, Users } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
 import { StandardTabs } from "@/components/StandardTabs";
 import { StatusBadge } from "@/components/StatusBadge";
+import { useClientWorkspace } from "@/contexts/ClientContext";
 import { apiFetch } from "@/services/api";
 
 interface ClientDetail {
@@ -75,6 +76,14 @@ async function sha256Hex(file: File | null, fallbackText: string): Promise<strin
 export default function ClientDetailPage() {
   const params = useParams<{ id: string }>();
   const clientId = params.id;
+  const router = useRouter();
+  const { activeClientId, isAllClients, loading: workspaceLoading } = useClientWorkspace();
+
+  useEffect(() => {
+    if (!workspaceLoading && !isAllClients && activeClientId && activeClientId !== clientId) {
+      router.replace(`/clients/${activeClientId}`);
+    }
+  }, [workspaceLoading, isAllClients, activeClientId, clientId, router]);
 
   const [client, setClient] = useState<ClientDetail | null>(null);
   const [contacts, setContacts] = useState<ContactItem[]>([]);

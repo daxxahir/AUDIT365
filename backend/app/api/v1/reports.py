@@ -136,11 +136,14 @@ def list_report_fields(_: InternalUser = Depends(require_permission("findings.re
 @router.get("/report-templates")
 def list_report_templates(
     client_id: uuid.UUID | None = Query(default=None),
+    include_inactive: bool = Query(default=False),
     user: InternalUser = Depends(require_permission("findings.read")),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     ensure_default_cypraon_template(db)
     stmt = select(ReportTemplate)
+    if not include_inactive:
+        stmt = stmt.where(ReportTemplate.is_active.is_(True))
     if client_id is not None:
         assert_client_access(db, user, client_id)
         stmt = stmt.where((ReportTemplate.client_id == client_id) | (ReportTemplate.client_id.is_(None)))
@@ -237,6 +240,42 @@ def duplicate_report_template(
     db.commit()
     db.refresh(copy)
     return _serialize_template(copy)
+
+
+@router.delete("/report-templates/{template_id}")
+def delete_report_template(
+    template_id: uuid.UUID,
+    mode: str = Query(default="soft", pattern="^(soft|hard)$"),
+    user: InternalUser = Depends(require_permission("findings.update")),
+    db: Session = Depends(get_db),
+) -> dict[str, bool | str]:
+    tpl = db.get(ReportTemplate, template_id)
+    if not tpl:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report template not found")
+    if tpl.client_id is not None:
+        assert_client_access(db, user, tpl.client_id)
+    elif not is_global_org_role(db, user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only Super Admin can delete global templates")
+    if tpl.is_default:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete the default report template")
+
+    if mode == "soft":
+        tpl.is_active = False
+        tpl.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"deleted": True, "mode": "soft"}
+
+    has_runs = db.scalar(select(ReportRun.id).where(ReportRun.template_id == template_id).limit(1))
+    has_schedules = db.scalar(select(ReportSchedule.id).where(ReportSchedule.template_id == template_id).limit(1))
+    if has_runs or has_schedules:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot permanently delete template because existing report runs or schedules reference it. Archive (soft delete) it instead.",
+        )
+
+    db.delete(tpl)
+    db.commit()
+    return {"deleted": True, "mode": "hard"}
 
 
 @router.post("/report-templates/{template_id}/preview")

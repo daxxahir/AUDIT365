@@ -16,12 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
 from app.connectors.frappe import validate_outbound_url
-from app.connectors.zoho_bigin import (
-    DEFAULT_BIGIN_MODULES,
-    obtain_zoho_access_token,
-    parse_zoho_dt,
-    resolve_zoho_urls,
-)
+from app.services.sync_engine import sync_all_active_systems, sync_single_system
 from app.core.security import decrypt_connector_secret, encrypt_connector_secret
 from app.database.session import get_db
 from app.engines.event_engine import ingest_events
@@ -401,6 +396,16 @@ def _fetch_frappe_incremental(
     return rows, max_creation, max_names, None
 
 
+@router.post("/systems/sync-all")
+def trigger_all_systems_sync(
+    user: InternalUser = Depends(require_permission("audit_events.ingest")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if not is_global_org_role(db, user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only Super Admin can trigger global sync")
+    return sync_all_active_systems(db)
+
+
 @router.post("/systems/{system_id}/sync")
 def sync_system_logs(
     system_id: uuid.UUID,
@@ -417,225 +422,9 @@ def sync_system_logs(
     if not connector:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No connector configured for this system")
 
-    if connector.connector_type not in ("frappe", "rest_api", "zoho_bigin"):
-        return {"synced": 0, "duplicates": 0, "message": f"Live pull is currently implemented for 'frappe', 'rest_api', and 'zoho_bigin'; '{connector.connector_type}' uses push/agent ingestion."}
-
-    cred = db.scalar(
-        select(ConnectorCredential)
-        .where(ConnectorCredential.connector_id == connector.id, ConnectorCredential.revoked_at.is_(None))
-        .order_by(ConnectorCredential.created_at.desc())
-        .limit(1)
-    )
-    headers = {"Accept": "application/json"}
-    raw_secret = decrypt_connector_secret(cred.encrypted_secret) if cred else None
-
-    if connector.connector_type == "zoho_bigin":
-        try:
-            accounts_url, clean_url = resolve_zoho_urls(connector.config)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        token, token_err = obtain_zoho_access_token(db, connector, cred, raw_secret, accounts_url)
-        if token_err or not token:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=token_err or "Zoho authentication failed")
-        headers["Authorization"] = f"Zoho-oauthtoken {token}"
-    else:
-        base_url = (connector.config or {}).get("base_url")
-        if not base_url:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
-
-        try:
-            clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-
-        if raw_secret:
-            if ":" in raw_secret:
-                headers["Authorization"] = f"token {raw_secret}"
-            else:
-                headers["Authorization"] = f"Bearer {raw_secret}"
-
-    items: list[EventIngestItem] = []
-    warnings: list[str] = []
-
     try:
-        with httpx.Client(base_url=clean_url, headers=headers, timeout=20.0, follow_redirects=True) as client:
-            if connector.connector_type == "zoho_bigin":
-                zoho_cp = db.scalar(
-                    select(CollectionCheckpoint).where(
-                        CollectionCheckpoint.system_id == system.id,
-                        CollectionCheckpoint.connector_id == connector.id,
-                        CollectionCheckpoint.checkpoint_type == "zoho_bigin_sync",
-                    )
-                )
-                last_mod_str = zoho_cp.cursor_value if zoho_cp else None
-                req_headers = {"If-Modified-Since": last_mod_str} if last_mod_str else {}
-                max_mod_dt = parse_zoho_dt(last_mod_str)
-
-                for mod_name in DEFAULT_BIGIN_MODULES:
-                    resp = client.get(
-                        f"/bigin/v2/{mod_name}",
-                        params={"fields": "id,Modified_Time,Created_Time,Created_By,Modified_By", "per_page": 200},
-                        headers=req_headers,
-                    )
-                    if resp.status_code == 204:
-                        continue
-                    if resp.status_code != 200:
-                        warnings.append(f"Zoho Bigin {mod_name} returned HTTP {resp.status_code}")
-                        continue
-                    for rec in resp.json().get("data", []) if resp.content else []:
-                        rec_id = rec.get("id")
-                        mod_time_str = rec.get("Modified_Time") or rec.get("Created_Time")
-                        mod_dt = parse_zoho_dt(mod_time_str)
-                        if mod_dt and (max_mod_dt is None or mod_dt > max_mod_dt):
-                            max_mod_dt = mod_dt
-                        actor = rec.get("Modified_By") or rec.get("Created_By") or {}
-                        actor_name = actor.get("name") if isinstance(actor, dict) else None
-                        actor_email = actor.get("email") if isinstance(actor, dict) else None
-                        items.append(
-                            EventIngestItem(
-                                event_type=f"zoho_bigin.{mod_name.lower()}.record_change",
-                                event_category="Application Activity",
-                                event_source="zoho_bigin_sync",
-                                actor_id=str(actor.get("id")) if isinstance(actor, dict) and actor.get("id") else actor_email,
-                                actor_name=actor_name,
-                                actor_email=actor_email,
-                                actor_type="known" if (actor_name or actor_email) else "unknown",
-                                component_type="Zoho Bigin Module",
-                                component_name=mod_name,
-                                record_id=str(rec_id) if rec_id else None,
-                                new_value=mod_time_str,
-                                source_event_id=f"zoho-{mod_name}-{rec_id}-{mod_time_str or 'na'}",
-                                occurred_at=mod_dt,
-                                metadata={"module": mod_name, "record_id": rec_id},
-                            )
-                        )
-                if max_mod_dt is not None:
-                    if not zoho_cp:
-                        zoho_cp = CollectionCheckpoint(
-                            system_id=system.id,
-                            connector_id=connector.id,
-                            checkpoint_type="zoho_bigin_sync",
-                        )
-                        db.add(zoho_cp)
-                    zoho_cp.cursor_value = max_mod_dt.isoformat()
-                    zoho_cp.source_timestamp = max_mod_dt
-                    zoho_cp.updated_at = datetime.now(timezone.utc)
-            elif connector.connector_type == "rest_api":
-                resp = client.get("/")
-                body_hash = hashlib.sha256(resp.content).hexdigest()
-                sec_headers = {
-                    h: resp.headers.get(h)
-                    for h in ("strict-transport-security", "content-security-policy", "x-frame-options", "x-content-type-options")
-                }
-                items.append(
-                    EventIngestItem(
-                        event_type="website.external_http_check",
-                        event_category="API and Integration",
-                        event_source="external_http_probe",
-                        component_type="website",
-                        component_name=clean_url,
-                        property_name="page_sha256_and_headers",
-                        new_value={"status_code": resp.status_code, "content_sha256": body_hash, "security_headers": sec_headers},
-                        source_event_id=f"web-{connector.id}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
-                        metadata={
-                            "url": str(resp.url),
-                            "status_code": resp.status_code,
-                            "security_headers": sec_headers,
-                            "coverage_limitation": "External HTTP check only; internal logins, database, and backend activity are not visible without backend/API/agent access.",
-                        },
-                    )
-                )
-            else:
-                ver_cp, ver_cursor, ver_names = _load_frappe_checkpoint(
-                    db, system.id, connector.id, "frappe_version", "frappe_version_sync"
-                )
-                act_cp, act_cursor, act_names = _load_frappe_checkpoint(
-                    db, system.id, connector.id, "frappe_activity_log", "frappe_activity_sync"
-                )
-
-                # 1. Pull Frappe Version records incrementally (field-level document changes)
-                ver_rows, new_ver_cursor, new_ver_names, ver_err = _fetch_frappe_incremental(
-                    client,
-                    "/api/resource/Version",
-                    "Version",
-                    '["name","ref_doctype","docname","owner","creation","data"]',
-                    ver_cursor,
-                    ver_names,
-                )
-                if ver_err:
-                    warnings.append(ver_err)
-                for row in ver_rows:
-                    raw_data = row.get("data")
-                    parsed = json.loads(raw_data) if isinstance(raw_data, str) else (raw_data or {})
-                    changed = parsed.get("changed", []) if isinstance(parsed, dict) else []
-                    prop_changes = [
-                        PropertyChangeInput(
-                            field_name=str(c[0]),
-                            property_name=str(c[0]),
-                            old_value=c[1] if len(c) > 1 else None,
-                            new_value=c[2] if len(c) > 2 else None,
-                        )
-                        for c in changed
-                        if isinstance(c, list) and len(c) >= 3
-                    ]
-                    items.append(
-                        EventIngestItem(
-                            event_type="frappe.document.version_change",
-                            event_category="Configuration Change" if row.get("ref_doctype") in ("DocType", "Custom Field", "Property Setter", "Workflow", "Role") else "Application Activity",
-                            event_source="frappe_version_sync",
-                            actor_id=row.get("owner"),
-                            actor_name=row.get("owner"),
-                            actor_type="known" if row.get("owner") else "unknown",
-                            component_type=row.get("ref_doctype"),
-                            component_name=row.get("ref_doctype"),
-                            record_id=row.get("docname"),
-                            property_changes=prop_changes,
-                            source_event_id=f"frappe-ver-{row.get('name')}",
-                            occurred_at=_parse_frappe_dt(row.get("creation")),
-                            metadata={"version_id": row.get("name"), "raw_summary": parsed},
-                        )
-                    )
-
-                # 2. Pull Frappe Activity Log incrementally (logins & user actions)
-                act_rows, new_act_cursor, new_act_names, act_err = _fetch_frappe_incremental(
-                    client,
-                    "/api/resource/Activity Log",
-                    "Activity Log",
-                    '["name","user","operation","status","ip_address","subject","creation"]',
-                    act_cursor,
-                    act_names,
-                )
-                if act_err:
-                    warnings.append(act_err)
-                for row in act_rows:
-                    op_name = (row.get("operation") or "activity").lower()
-                    items.append(
-                        EventIngestItem(
-                            event_type=f"frappe.{op_name}",
-                            event_category="Authentication and Access" if op_name in ("login", "logout") else "Application Activity",
-                            event_source="frappe_activity_sync",
-                            actor_id=row.get("user"),
-                            actor_name=row.get("user"),
-                            actor_type="known" if row.get("user") else "unknown",
-                            source_ip=row.get("ip_address"),
-                            component_type="Activity Log",
-                            component_name=row.get("operation") or "Activity",
-                            record_id=row.get("name"),
-                            new_value=row.get("subject"),
-                            source_event_id=f"frappe-act-{row.get('name')}",
-                            occurred_at=_parse_frappe_dt(row.get("creation")),
-                            metadata={"status": row.get("status"), "subject": row.get("subject")},
-                        )
-                    )
+        return sync_single_system(db, system, connector)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to reach {clean_url}: {exc}")
-
-    items.sort(key=lambda it: it.occurred_at or datetime.min.replace(tzinfo=timezone.utc))
-    accepted, duplicates, _ = ingest_events(db, system=system, connector_id=connector.id, items=items) if items else (0, 0, [])
-
-    if connector.connector_type == "frappe":
-        _save_frappe_checkpoint(db, ver_cp, system.id, connector.id, "frappe_version", new_ver_cursor, new_ver_names)
-        _save_frappe_checkpoint(db, act_cp, system.id, connector.id, "frappe_activity_log", new_act_cursor, new_act_names)
-        db.commit()
-
-    return {"synced": accepted, "duplicates": duplicates, "warnings": warnings}
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Connector HTTP error: {exc}")

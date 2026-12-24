@@ -13,8 +13,8 @@ if errorlevel 1 (
   start /min "VERIDOX Backend" cmd /k "cd /d ""%~dp0backend"" && .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000"
 )
 
-REM 3. Start Celery Worker
-start /min "VERIDOX Worker" cmd /k "cd /d ""%~dp0backend"" && .\.venv\Scripts\celery.exe -A app.workers.celery_app.celery_app worker --pool=solo -Q event_processing --loglevel=info"
+REM 3. Start Celery Worker + Beat Scheduler (auto-sync every 3h & scheduled reports)
+start /min "VERIDOX Worker" cmd /k "cd /d ""%~dp0backend"" && .\.venv\Scripts\celery.exe -A app.workers.celery_app.celery_app worker -B --pool=solo -Q event_processing --loglevel=info"
 
 REM 4. Start Next.js Frontend on port 3000 if not already running
 powershell -NoProfile -Command "$c=[Net.Sockets.TcpClient]::new();try{$a=$c.BeginConnect('127.0.0.1',3000,$null,$null);if($a.AsyncWaitHandle.WaitOne(300) -and $c.Connected){exit 0}}catch{};exit 1"

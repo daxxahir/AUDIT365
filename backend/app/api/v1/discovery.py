@@ -11,20 +11,21 @@ from urllib.parse import quote
 
 import httpx
 from cryptography.fernet import Fernet
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
 from app.connectors.frappe import FrappeConnector, validate_outbound_url  # noqa: F401 - ensures registration
 from app.connectors.zoho_bigin import obtain_zoho_access_token, resolve_zoho_urls
 from app.core.security import decrypt_connector_secret
-from app.database.session import get_db
+from app.database.session import SessionLocal, get_db
 from app.engines.event_engine import ingest_events
 from app.models.discovery import DiscoveredObject, DiscoveryJob
 from app.models.identity import InternalUser
-from app.models.organization import Connector, ConnectorCredential
+from app.models.organization import ConnectedSystem, Connector, ConnectorCredential
 from app.permissions.dependencies import require_permission
 from app.permissions.isolation import assert_system_access
 from app.schemas.events import EventIngestItem
@@ -162,6 +163,40 @@ def list_discovery_jobs(
     ]
 
 
+@router.get("/discovery/systems/{system_id}/jobs/{job_id}")
+def get_discovery_job_status(
+    system_id: uuid.UUID,
+    job_id: uuid.UUID,
+    user: InternalUser = Depends(require_permission("systems.read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    assert_system_access(db, user, system_id)
+    job = db.scalar(
+        select(DiscoveryJob).where(DiscoveryJob.id == job_id, DiscoveryJob.system_id == system_id)
+    )
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discovery job not found")
+
+    counts_rows = db.execute(
+        select(DiscoveredObject.object_type, func.count(DiscoveredObject.id))
+        .where(DiscoveredObject.job_id == job.id)
+        .group_by(DiscoveredObject.object_type)
+    ).all()
+    type_counts = {str(row[0]): int(row[1]) for row in counts_rows}
+    return {
+        "job_id": str(job.id),
+        "status": job.status,
+        "completeness": job.completeness,
+        "object_count": job.object_count,
+        "forms_count": type_counts.get("form", 0),
+        "fields_count": type_counts.get("field", 0),
+        "files_count": type_counts.get("file", 0),
+        "limitations": job.limitations,
+        "started_at": job.started_at.isoformat(),
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
+
+
 @router.get("/discovery/systems/{system_id}/objects")
 def list_discovered_objects(
     system_id: uuid.UUID,
@@ -227,17 +262,22 @@ def _decrypt_secret(encrypted: str) -> str:
     return Fernet(derived).decrypt(encrypted.encode("utf-8")).decode("utf-8").strip()
 
 
-def _fetch_all_frappe_pages(
-    client: httpx.Client,
+def _trunc(value: Any, limit: int = 255) -> str:
+    text = str(value or "")
+    return text[:limit]
+
+
+async def _fetch_all_frappe_pages_async(
+    aclient: httpx.AsyncClient,
     endpoint: str,
     fields_json: str,
-    page_size: int = 500,
+    page_size: int = 1000,
     max_items: int = 20000,
 ) -> tuple[list[dict[str, Any]], str | None]:
     rows: list[dict[str, Any]] = []
     start = 0
     while len(rows) < max_items:
-        resp = client.get(
+        resp = await aclient.get(
             endpoint,
             params={"fields": fields_json, "limit_start": start, "limit_page_length": page_size},
         )
@@ -253,170 +293,148 @@ def _fetch_all_frappe_pages(
     return rows, None
 
 
-async def _fetch_doctype_fields_async(
-    base_url: str,
-    headers: dict[str, str],
+async def _fetch_doctype_fields_with_client(
+    aclient: httpx.AsyncClient,
     doctype_names: list[str],
 ) -> list[dict[str, Any]]:
     sem = asyncio.Semaphore(20)
     results: list[dict[str, Any]] = []
 
-    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=20.0, follow_redirects=True) as aclient:
-        async def _one(dt_name: str) -> None:
-            async with sem:
-                try:
-                    r = await aclient.get(f"/api/resource/DocType/{quote(dt_name, safe='')}")
-                    if r.status_code != 200:
-                        return
-                    doc = r.json().get("data", {})
-                    for fld in doc.get("fields", []):
-                        results.append({
-                            "name": fld.get("fieldname") or fld.get("name"),
-                            "label": fld.get("label"),
-                            "form_name": dt_name,
-                            "field_type": fld.get("fieldtype"),
-                            "is_custom": False,
-                            "added_by": fld.get("owner") or doc.get("owner"),
-                            "changed_by": fld.get("modified_by") or doc.get("modified_by"),
-                            "modified": fld.get("modified") or doc.get("modified"),
-                        })
-                except Exception:
+    async def _one(dt_name: str) -> None:
+        async with sem:
+            try:
+                r = await aclient.get(f"/api/resource/DocType/{quote(dt_name, safe='')}")
+                if r.status_code != 200:
                     return
+                doc = r.json().get("data", {})
+                for fld in doc.get("fields", []):
+                    results.append({
+                        "name": fld.get("fieldname") or fld.get("name"),
+                        "label": fld.get("label"),
+                        "form_name": dt_name,
+                        "field_type": fld.get("fieldtype"),
+                        "is_custom": False,
+                        "added_by": fld.get("owner") or doc.get("owner"),
+                        "changed_by": fld.get("modified_by") or doc.get("modified_by"),
+                        "modified": fld.get("modified") or doc.get("modified"),
+                    })
+            except Exception:
+                return
 
-        await asyncio.gather(*(_one(name) for name in doctype_names))
+    await asyncio.gather(*(_one(name) for name in doctype_names))
     return results
 
 
-@router.post("/systems/{system_id}/discover-inventory")
-def discover_system_inventory(
-    system_id: uuid.UUID,
-    user: InternalUser = Depends(require_permission("systems.connect")),
-    db: Session = Depends(get_db),
+async def _discover_frappe_inventory_async(
+    clean_url: str,
+    headers: dict[str, str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    forms: list[dict[str, Any]] = []
+    fields: list[dict[str, Any]] = []
+    files: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    async with httpx.AsyncClient(base_url=clean_url, headers=headers, timeout=30.0, follow_redirects=True) as aclient:
+        (dt_rows, dt_warn), (cf_rows, cf_warn), (df_rows, _), (file_rows, file_warn) = await asyncio.gather(
+            _fetch_all_frappe_pages_async(
+                aclient,
+                "/api/resource/DocType",
+                '["name","module","owner","modified_by","modified","creation"]',
+            ),
+            _fetch_all_frappe_pages_async(
+                aclient,
+                "/api/resource/Custom Field",
+                '["name","dt","fieldname","label","fieldtype","owner","modified_by","modified"]',
+            ),
+            _fetch_all_frappe_pages_async(
+                aclient,
+                "/api/resource/DocField",
+                '["name","parent","fieldname","label","fieldtype","owner","modified_by","modified"]',
+            ),
+            _fetch_all_frappe_pages_async(
+                aclient,
+                "/api/resource/File",
+                '["name","file_name","file_url","file_size","attached_to_doctype","attached_to_name","owner","modified_by","modified"]',
+            ),
+        )
+
+        for warn in (dt_warn, cf_warn, file_warn):
+            if warn:
+                warnings.append(warn)
+
+        for d in dt_rows:
+            forms.append({
+                "name": d.get("name"),
+                "module": d.get("module"),
+                "added_by": d.get("owner"),
+                "changed_by": d.get("modified_by"),
+                "modified": d.get("modified"),
+            })
+
+        for cf in cf_rows:
+            fields.append({
+                "name": cf.get("fieldname") or cf.get("name"),
+                "label": cf.get("label"),
+                "form_name": cf.get("dt"),
+                "field_type": cf.get("fieldtype"),
+                "is_custom": True,
+                "added_by": cf.get("owner"),
+                "changed_by": cf.get("modified_by"),
+                "modified": cf.get("modified"),
+            })
+
+        if df_rows:
+            for df in df_rows:
+                fields.append({
+                    "name": df.get("fieldname") or df.get("name"),
+                    "label": df.get("label"),
+                    "form_name": df.get("parent"),
+                    "field_type": df.get("fieldtype"),
+                    "is_custom": False,
+                    "added_by": df.get("owner"),
+                    "changed_by": df.get("modified_by"),
+                    "modified": df.get("modified"),
+                })
+        elif forms:
+            dt_names = [str(f["name"]) for f in forms if f.get("name")]
+            fields.extend(await _fetch_doctype_fields_with_client(aclient, dt_names))
+
+        for f in file_rows:
+            files.append({
+                "name": f.get("file_name") or f.get("name"),
+                "url": f.get("file_url"),
+                "size": f.get("file_size"),
+                "attached_to": f"{f.get('attached_to_doctype') or ''} {f.get('attached_to_name') or ''}".strip() or "-",
+                "added_by": f.get("owner"),
+                "changed_by": f.get("modified_by"),
+                "modified": f.get("modified"),
+            })
+
+    return forms, fields, files, warnings
+
+
+def _execute_inventory_discovery(
+    db: Session,
+    *,
+    job: DiscoveryJob,
+    system: ConnectedSystem,
+    connector: Connector,
+    clean_url: str,
+    headers: dict[str, str],
 ) -> dict[str, Any]:
-    system = assert_system_access(db, user, system_id)
-    connector = db.scalar(
-        select(Connector).where(Connector.system_id == system.id).order_by(Connector.created_at.desc()).limit(1)
-    )
-    if not connector:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No connector configured for this system")
-
-    cred = db.scalar(
-        select(ConnectorCredential)
-        .where(ConnectorCredential.connector_id == connector.id, ConnectorCredential.revoked_at.is_(None))
-        .order_by(ConnectorCredential.created_at.desc())
-        .limit(1)
-    )
-    headers = {"Accept": "application/json"}
-    raw_secret = decrypt_connector_secret(cred.encrypted_secret) if cred else None
-
-    if connector.connector_type == "zoho_bigin":
-        try:
-            accounts_url, clean_url = resolve_zoho_urls(connector.config)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        token, token_err = obtain_zoho_access_token(db, connector, cred, raw_secret, accounts_url)
-        if token_err or not token:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=token_err or "Zoho authentication failed")
-        headers["Authorization"] = f"Zoho-oauthtoken {token}"
-    else:
-        base_url = (connector.config or {}).get("base_url")
-        if not base_url:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
-
-        try:
-            clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-
-        if raw_secret:
-            headers["Authorization"] = f"token {raw_secret}" if ":" in raw_secret else f"Bearer {raw_secret}"
-
     forms: list[dict[str, Any]] = []
     fields: list[dict[str, Any]] = []
     files: list[dict[str, Any]] = []
     limitations: list[str] = []
     warnings: list[str] = []
 
-    try:
+    if connector.connector_type == "frappe":
+        forms, fields, files, frappe_warnings = asyncio.run(_discover_frappe_inventory_async(clean_url, headers))
+        warnings.extend(frappe_warnings)
+        limitations.append("Frappe REST discovery paginated across all accessible DocTypes, Fields, Custom Fields, and File records.")
+    else:
         with httpx.Client(base_url=clean_url, headers=headers, timeout=20.0, follow_redirects=True) as client:
-            if connector.connector_type == "frappe":
-                dt_rows, dt_warn = _fetch_all_frappe_pages(
-                    client,
-                    "/api/resource/DocType",
-                    '["name","module","owner","modified_by","modified","creation"]',
-                )
-                if dt_warn:
-                    warnings.append(dt_warn)
-                for d in dt_rows:
-                    forms.append({
-                        "name": d.get("name"),
-                        "module": d.get("module"),
-                        "added_by": d.get("owner"),
-                        "changed_by": d.get("modified_by"),
-                        "modified": d.get("modified"),
-                    })
-
-                cf_rows, cf_warn = _fetch_all_frappe_pages(
-                    client,
-                    "/api/resource/Custom Field",
-                    '["name","dt","fieldname","label","fieldtype","owner","modified_by","modified"]',
-                )
-                if cf_warn:
-                    warnings.append(cf_warn)
-                for cf in cf_rows:
-                    fields.append({
-                        "name": cf.get("fieldname") or cf.get("name"),
-                        "label": cf.get("label"),
-                        "form_name": cf.get("dt"),
-                        "field_type": cf.get("fieldtype"),
-                        "is_custom": True,
-                        "added_by": cf.get("owner"),
-                        "changed_by": cf.get("modified_by"),
-                        "modified": cf.get("modified"),
-                    })
-
-                df_rows, _ = _fetch_all_frappe_pages(
-                    client,
-                    "/api/resource/DocField",
-                    '["name","parent","fieldname","label","fieldtype","owner","modified_by","modified"]',
-                )
-                if df_rows:
-                    for df in df_rows:
-                        fields.append({
-                            "name": df.get("fieldname") or df.get("name"),
-                            "label": df.get("label"),
-                            "form_name": df.get("parent"),
-                            "field_type": df.get("fieldtype"),
-                            "is_custom": False,
-                            "added_by": df.get("owner"),
-                            "changed_by": df.get("modified_by"),
-                            "modified": df.get("modified"),
-                        })
-                elif forms:
-                    # DocField child table is often restricted; fetch fields directly from each DocType
-                    dt_names = [str(f["name"]) for f in forms if f.get("name")]
-                    fields.extend(asyncio.run(_fetch_doctype_fields_async(clean_url, headers, dt_names)))
-
-                file_rows, file_warn = _fetch_all_frappe_pages(
-                    client,
-                    "/api/resource/File",
-                    '["name","file_name","file_url","file_size","attached_to_doctype","attached_to_name","owner","modified_by","modified"]',
-                )
-                if file_warn:
-                    warnings.append(file_warn)
-                for f in file_rows:
-                    files.append({
-                        "name": f.get("file_name") or f.get("name"),
-                        "url": f.get("file_url"),
-                        "size": f.get("file_size"),
-                        "attached_to": f"{f.get('attached_to_doctype') or ''} {f.get('attached_to_name') or ''}".strip() or "-",
-                        "added_by": f.get("owner"),
-                        "changed_by": f.get("modified_by"),
-                        "modified": f.get("modified"),
-                    })
-
-                limitations.append("Frappe REST discovery paginated across all accessible DocTypes, Fields, Custom Fields, and File records.")
-            elif connector.connector_type == "zoho_bigin":
+            if connector.connector_type == "zoho_bigin":
                 mod_resp = client.get("/bigin/v2/settings/modules")
                 if mod_resp.status_code != 200:
                     err_detail = ""
@@ -505,61 +523,58 @@ def discover_system_inventory(
                 fields = parser.fields
                 files = parser.files
                 limitations.append("External HTML scan only; who added or changed items is unknown without backend/API/agent access.")
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to reach {clean_url}: {exc}")
 
-    now = datetime.now(timezone.utc)
-    job = DiscoveryJob(
-        system_id=system.id,
-        connector_id=connector.id,
-        status="completed" if not warnings else "partial",
-        completeness="complete" if not warnings else "partial",
-        object_count=len(forms) + len(fields) + len(files),
-        limitations=limitations + warnings,
-        started_at=now,
-        completed_at=now,
-    )
-    db.add(job)
+    completed_at = datetime.now(timezone.utc)
+    job.status = "completed" if not warnings else "partial"
+    job.completeness = "complete" if not warnings else "partial"
+    job.object_count = len(forms) + len(fields) + len(files)
+    job.limitations = limitations + warnings
+    job.completed_at = completed_at
     db.flush()
 
+    object_mappings: list[dict[str, Any]] = []
     for f_item in forms:
-        db.add(
-            DiscoveredObject(
-                job_id=job.id,
-                system_id=system.id,
-                object_type="form",
-                object_key=f"form:{f_item['name']}",
-                name=str(f_item["name"]),
-                properties=f_item,
-                source_modified_at=f_item.get("modified"),
-            )
-        )
+        object_mappings.append({
+            "id": uuid.uuid4(),
+            "job_id": job.id,
+            "system_id": system.id,
+            "object_type": "form",
+            "object_key": _trunc(f"form:{f_item['name']}"),
+            "name": _trunc(f_item["name"]),
+            "parent_key": None,
+            "properties": f_item,
+            "source_modified_at": _trunc(f_item.get("modified"), 64) if f_item.get("modified") else None,
+            "discovered_at": completed_at,
+        })
     for fld in fields:
-        db.add(
-            DiscoveredObject(
-                job_id=job.id,
-                system_id=system.id,
-                object_type="field",
-                object_key=f"field:{fld.get('form_name')}:{fld['name']}",
-                name=str(fld["name"]),
-                parent_key=fld.get("form_name"),
-                properties=fld,
-                source_modified_at=fld.get("modified"),
-            )
-        )
+        object_mappings.append({
+            "id": uuid.uuid4(),
+            "job_id": job.id,
+            "system_id": system.id,
+            "object_type": "field",
+            "object_key": _trunc(f"field:{fld.get('form_name')}:{fld['name']}"),
+            "name": _trunc(fld["name"]),
+            "parent_key": _trunc(fld.get("form_name")) if fld.get("form_name") else None,
+            "properties": fld,
+            "source_modified_at": _trunc(fld.get("modified"), 64) if fld.get("modified") else None,
+            "discovered_at": completed_at,
+        })
     for fl in files:
-        db.add(
-            DiscoveredObject(
-                job_id=job.id,
-                system_id=system.id,
-                object_type="file",
-                object_key=f"file:{fl['name']}",
-                name=str(fl["name"]),
-                parent_key=fl.get("attached_to"),
-                properties=fl,
-                source_modified_at=fl.get("modified"),
-            )
-        )
+        object_mappings.append({
+            "id": uuid.uuid4(),
+            "job_id": job.id,
+            "system_id": system.id,
+            "object_type": "file",
+            "object_key": _trunc(f"file:{fl['name']}"),
+            "name": _trunc(fl["name"]),
+            "parent_key": _trunc(fl.get("attached_to")) if fl.get("attached_to") else None,
+            "properties": fl,
+            "source_modified_at": _trunc(fl.get("modified"), 64) if fl.get("modified") else None,
+            "discovered_at": completed_at,
+        })
+
+    if object_mappings:
+        db.bulk_insert_mappings(DiscoveredObject, object_mappings)
     db.commit()
 
     ingest_events(
@@ -586,6 +601,134 @@ def discover_system_inventory(
         "files_count": len(files),
         "limitations": job.limitations,
     }
+
+
+def _run_inventory_discovery_bg(
+    job_id: uuid.UUID,
+    system_id: uuid.UUID,
+    connector_id: uuid.UUID,
+    clean_url: str,
+    headers: dict[str, str],
+) -> None:
+    with SessionLocal() as db:
+        job = db.scalar(select(DiscoveryJob).where(DiscoveryJob.id == job_id))
+        system = db.scalar(select(ConnectedSystem).where(ConnectedSystem.id == system_id))
+        connector = db.scalar(select(Connector).where(Connector.id == connector_id))
+        if not job or not system or not connector:
+            return
+        try:
+            _execute_inventory_discovery(
+                db,
+                job=job,
+                system=system,
+                connector=connector,
+                clean_url=clean_url,
+                headers=headers,
+            )
+        except Exception as exc:
+            db.rollback()
+            job = db.scalar(select(DiscoveryJob).where(DiscoveryJob.id == job_id))
+            if job:
+                job.status = "failed"
+                job.completeness = "failed"
+                job.limitations = [f"Failed to reach {clean_url}: {exc}" if isinstance(exc, httpx.HTTPError) else str(exc)]
+                job.completed_at = datetime.now(timezone.utc)
+                db.commit()
+
+
+@router.post("/systems/{system_id}/discover-inventory")
+def discover_system_inventory(
+    system_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    background: bool = Query(default=False),
+    user: InternalUser = Depends(require_permission("systems.connect")),
+    db: Session = Depends(get_db),
+) -> Any:
+    system = assert_system_access(db, user, system_id)
+    connector = db.scalar(
+        select(Connector).where(Connector.system_id == system.id).order_by(Connector.created_at.desc()).limit(1)
+    )
+    if not connector:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No connector configured for this system")
+
+    cred = db.scalar(
+        select(ConnectorCredential)
+        .where(ConnectorCredential.connector_id == connector.id, ConnectorCredential.revoked_at.is_(None))
+        .order_by(ConnectorCredential.created_at.desc())
+        .limit(1)
+    )
+    headers = {"Accept": "application/json"}
+    raw_secret = decrypt_connector_secret(cred.encrypted_secret) if cred else None
+
+    if connector.connector_type == "zoho_bigin":
+        try:
+            accounts_url, clean_url = resolve_zoho_urls(connector.config)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        token, token_err = obtain_zoho_access_token(db, connector, cred, raw_secret, accounts_url)
+        if token_err or not token:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=token_err or "Zoho authentication failed")
+        headers["Authorization"] = f"Zoho-oauthtoken {token}"
+    else:
+        base_url = (connector.config or {}).get("base_url")
+        if not base_url:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Connector is missing base_url")
+
+        try:
+            clean_url = validate_outbound_url(base_url, allow_private=bool((connector.config or {}).get("allow_private_network", False)))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        if raw_secret:
+            headers["Authorization"] = f"token {raw_secret}" if ":" in raw_secret else f"Bearer {raw_secret}"
+
+    started_at = datetime.now(timezone.utc)
+    job = DiscoveryJob(
+        system_id=system.id,
+        connector_id=connector.id,
+        status="running",
+        completeness="running",
+        object_count=0,
+        limitations=[],
+        started_at=started_at,
+        completed_at=None,
+    )
+    db.add(job)
+    db.commit()
+
+    if background:
+        background_tasks.add_task(
+            _run_inventory_discovery_bg,
+            job.id,
+            system.id,
+            connector.id,
+            clean_url,
+            headers,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={"job_id": str(job.id), "status": "running"},
+        )
+
+    try:
+        return _execute_inventory_discovery(
+            db,
+            job=job,
+            system=system,
+            connector=connector,
+            clean_url=clean_url,
+            headers=headers,
+        )
+    except httpx.HTTPError as exc:
+        db.rollback()
+        job = db.scalar(select(DiscoveryJob).where(DiscoveryJob.id == job.id))
+        if job:
+            job.status = "failed"
+            job.completeness = "failed"
+            job.limitations = [f"Failed to reach {clean_url}: {exc}"]
+            job.completed_at = datetime.now(timezone.utc)
+            db.commit()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to reach {clean_url}: {exc}")
 
 
 @router.get("/systems/{system_id}/inventory-summary")

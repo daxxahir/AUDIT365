@@ -2,12 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { AlertTriangle, Compass, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
 import { PageHeader } from "@/components/PageHeader";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SortableTh, useTableSort } from "@/components/SortableTable";
+import { useClientWorkspace } from "@/contexts/ClientContext";
 import { apiFetch } from "@/services/api";
 import { formatAuditValue } from "@/utils/format";
 import {
@@ -20,6 +21,7 @@ import {
 
 interface SystemDetail {
   id: string;
+  client_id?: string;
   name: string;
   system_type: string;
   hosting_model: string;
@@ -106,6 +108,8 @@ function getSystemEventSortValue(
 
 export default function SystemAuditWorkbenchPage() {
   const { id: systemId } = useParams<{ id: string }>();
+  const router = useRouter();
+  const { activeClientId, isAllClients, loading: workspaceLoading } = useClientWorkspace();
   const [system, setSystem] = useState<SystemDetail | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotItem[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -160,8 +164,10 @@ export default function SystemAuditWorkbenchPage() {
   const [fromSnap, setFromSnap] = useState("");
   const [toSnap, setToSnap] = useState("");
 
-  const load = useCallback(async () => {
-    setError(null);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) {
+      setError(null);
+    }
     try {
       const [sys, snaps, evs, inv, anoms] = await Promise.all([
         apiFetch<SystemDetail>(`/systems/${systemId}`),
@@ -184,13 +190,24 @@ export default function SystemAuditWorkbenchPage() {
     }
   }, [systemId, fromSnap, toSnap]);
 
+  const isClientMismatch = Boolean(
+    !workspaceLoading && !isAllClients && system?.client_id && system.client_id !== activeClientId,
+  );
+
   useEffect(() => {
-    void load();
+    if (isClientMismatch) {
+      router.replace("/systems");
+    }
+  }, [isClientMismatch, router]);
+
+  useEffect(() => {
+    if (isClientMismatch) return;
+    void load(false);
     const timer = window.setInterval(() => {
-      void load();
+      void load(true);
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, isClientMismatch]);
 
   async function syncLiveLogs() {
     setError(null);
@@ -216,12 +233,31 @@ export default function SystemAuditWorkbenchPage() {
     setMessage(null);
     setDiscovering(true);
     try {
-      const res = await apiFetch<{ forms_count: number; fields_count: number; files_count: number }>(
-        `/systems/${systemId}/discover-inventory`,
+      const startRes = await apiFetch<{ job_id: string; status: string }>(
+        `/systems/${systemId}/discover-inventory?background=true`,
         { method: "POST" }
       );
-      setMessage(`Discovered ${res.forms_count} form(s), ${res.fields_count} field(s), and ${res.files_count} file(s).`);
-      await load();
+      const jobId = startRes.job_id;
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        const job = await apiFetch<{
+          status: string;
+          forms_count: number;
+          fields_count: number;
+          files_count: number;
+          limitations?: string[];
+        }>(`/discovery/systems/${systemId}/jobs/${jobId}`);
+        if (job.status === "failed") {
+          throw new Error(job.limitations?.[0] || "Inventory discovery failed");
+        }
+        if (job.status !== "running") {
+          setMessage(`Discovered ${job.forms_count} form(s), ${job.fields_count} field(s), and ${job.files_count} file(s).`);
+          await load(false);
+          return;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      }
+      throw new Error("Inventory discovery is taking longer than expected. Refresh in a moment to view results.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Inventory discovery failed");
     } finally {
