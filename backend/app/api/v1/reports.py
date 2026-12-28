@@ -245,10 +245,9 @@ def duplicate_report_template(
 @router.delete("/report-templates/{template_id}")
 def delete_report_template(
     template_id: uuid.UUID,
-    mode: str = Query(default="soft", pattern="^(soft|hard)$"),
     user: InternalUser = Depends(require_permission("findings.update")),
     db: Session = Depends(get_db),
-) -> dict[str, bool | str]:
+) -> dict[str, bool]:
     tpl = db.get(ReportTemplate, template_id)
     if not tpl:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report template not found")
@@ -259,23 +258,17 @@ def delete_report_template(
     if tpl.is_default:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete the default report template")
 
-    if mode == "soft":
-        tpl.is_active = False
-        tpl.updated_at = datetime.now(timezone.utc)
-        db.commit()
-        return {"deleted": True, "mode": "soft"}
-
     has_runs = db.scalar(select(ReportRun.id).where(ReportRun.template_id == template_id).limit(1))
     has_schedules = db.scalar(select(ReportSchedule.id).where(ReportSchedule.template_id == template_id).limit(1))
     if has_runs or has_schedules:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Cannot permanently delete template because existing report runs or schedules reference it. Archive (soft delete) it instead.",
+            detail="Cannot delete template because existing report runs or schedules reference it.",
         )
 
     db.delete(tpl)
     db.commit()
-    return {"deleted": True, "mode": "hard"}
+    return {"deleted": True}
 
 
 @router.post("/report-templates/{template_id}/preview")
@@ -350,41 +343,31 @@ def create_report_schedule(
 @router.delete("/report-schedules/{schedule_id}")
 def delete_report_schedule(
     schedule_id: uuid.UUID,
-    mode: str = Query(default="hard", pattern="^(soft|hard)$"),
     user: InternalUser = Depends(require_permission("findings.update")),
     db: Session = Depends(get_db),
-) -> dict[str, bool | str]:
+) -> dict[str, bool]:
     sched = db.get(ReportSchedule, schedule_id)
     if not sched:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
     assert_client_access(db, user, sched.client_id)
-    if mode == "soft":
-        sched.is_active = False
-        db.commit()
-        return {"deleted": True, "mode": "soft"}
     db.delete(sched)
     db.commit()
-    return {"deleted": True, "mode": "hard"}
+    return {"deleted": True}
 
 
 @router.delete("/report-runs/{run_id}")
 def delete_report_run(
     run_id: uuid.UUID,
-    mode: str = Query(default="soft", pattern="^(soft|hard)$"),
     user: InternalUser = Depends(require_permission("findings.update")),
     db: Session = Depends(get_db),
-) -> dict[str, bool | str]:
+) -> dict[str, bool]:
     run = db.get(ReportRun, run_id)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report run not found")
     assert_client_access(db, user, run.client_id)
-    if mode == "soft":
-        run.status = "archived"
-        db.commit()
-        return {"deleted": True, "mode": "soft"}
     db.delete(run)
     db.commit()
-    return {"deleted": True, "mode": "hard"}
+    return {"deleted": True}
 
 
 @router.post("/report-schedules/{schedule_id}/run-now")

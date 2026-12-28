@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
@@ -100,14 +101,28 @@ def parse_zoho_dt(val: str | None) -> datetime | None:
 def _exchange_token(
     accounts_url: str,
     params: dict[str, str],
-    timeout: float = 15.0,
+    timeout: float = 25.0,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    try:
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.post(f"{accounts_url}/oauth/v2/token", data=params)
-        data = resp.json() if resp.content else {}
-    except Exception as exc:
-        return None, f"Zoho OAuth request failed: {exc}"
+    http_timeout = httpx.Timeout(connect=10.0, read=timeout, write=15.0, pool=10.0)
+    resp: httpx.Response | None = None
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            with httpx.Client(timeout=http_timeout) as client:
+                resp = client.post(f"{accounts_url}/oauth/v2/token", data=params)
+            last_exc = None
+            break
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.8)
+        except Exception as exc:
+            return None, f"Zoho OAuth request failed: {exc}"
+
+    if last_exc is not None or resp is None:
+        return None, f"Zoho OAuth request failed: {last_exc}"
+
+    data = resp.json() if resp.content else {}
 
     if resp.status_code != 200 or "error" in data:
         err = data.get("error") or data.get("message") or f"HTTP {resp.status_code}"
@@ -208,7 +223,12 @@ class ZohoBiginConnector(BaseConnector):
         self._client = httpx.AsyncClient(
             base_url=self.api_base_url,
             headers={"Authorization": f"Zoho-oauthtoken {token}", "Accept": "application/json"},
-            timeout=float(self.config.get("timeout_seconds", 15.0)),
+            timeout=httpx.Timeout(
+                connect=10.0,
+                read=float(self.config.get("timeout_seconds", 30.0)),
+                write=15.0,
+                pool=10.0,
+            ),
         )
         return True
 

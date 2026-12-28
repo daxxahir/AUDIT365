@@ -234,7 +234,7 @@ export default function ClientDetailPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="vx-page-stack">
       <div className="flex items-center justify-between">
         <Link href="/clients" className="inline-flex items-center gap-1 text-xs font-medium text-[#102B3F] hover:underline">
           <ArrowLeft className="h-3.5 w-3.5" />

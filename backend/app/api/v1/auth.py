@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.core.security import (
     verify_password,
 )
 from app.database.session import get_db
+from app.middleware.request_id import get_client_ip
 from app.models.identity import InternalUser, RefreshSession, Role, UserRole
 from app.permissions.dependencies import (
     get_current_user,
@@ -43,8 +44,45 @@ LOGIN_IP_RATE_LIMIT = 20
 LOGIN_IP_WINDOW_SECONDS = 60
 
 
+def _is_secure_cookie(request: Request) -> bool:
+    settings = get_settings()
+    if settings.app_env.lower() == "production":
+        return True
+    if request.url.scheme == "https":
+        return True
+    return request.headers.get("x-forwarded-proto", "").lower() == "https"
+
+
+def _set_auth_cookies(response: Response, request: Request, tokens: TokenResponse) -> None:
+    settings = get_settings()
+    secure = _is_secure_cookie(request)
+    response.set_cookie(
+        key="veridox_access_token",
+        value=tokens.access_token,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+        max_age=settings.access_token_expire_minutes * 60,
+    )
+    response.set_cookie(
+        key="veridox_refresh_token",
+        value=tokens.refresh_token,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/api/v1/auth",
+        max_age=settings.refresh_token_expire_days * 86400,
+    )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    response.delete_cookie(key="veridox_access_token", path="/")
+    response.delete_cookie(key="veridox_refresh_token", path="/api/v1/auth")
+
+
 def _check_login_rate_limit(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     try:
         r = get_redis_client()
         val = r.get(f"veridox:login_rl:{ip}")
@@ -57,7 +95,7 @@ def _check_login_rate_limit(request: Request) -> None:
 
 
 def _record_failed_login_ip(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
+    ip = get_client_ip(request)
     try:
         r = get_redis_client()
         key = f"veridox:login_rl:{ip}"
@@ -136,7 +174,7 @@ def bootstrap_admin(payload: BootstrapAdminRequest, request: Request, db: Sessio
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> TokenResponse:
     _check_login_rate_limit(request)
     now = datetime.now(timezone.utc)
     user = db.scalar(select(InternalUser).where(InternalUser.email == payload.email.lower()))
@@ -168,14 +206,23 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     db.commit()
 
     tokens = _issue_session_tokens(db, user, request)
+    _set_auth_cookies(response, request, tokens)
     record_access_log(db, action="auth.login", status_val="success", user_id=user.id, actor_email=user.email, request=request)
     return tokens
 
 
 @router.post("/refresh", response_model=TokenResponse)
-def refresh_tokens(payload: RefreshRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
+def refresh_tokens(
+    request: Request,
+    response: Response,
+    payload: RefreshRequest | None = Body(default=None),
+    db: Session = Depends(get_db),
+) -> TokenResponse:
     now = datetime.now(timezone.utc)
-    token_digest = hash_token(payload.refresh_token)
+    raw_refresh = (payload.refresh_token if payload else None) or request.cookies.get("veridox_refresh_token")
+    if not raw_refresh:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token required")
+    token_digest = hash_token(raw_refresh)
     session = db.scalar(select(RefreshSession).where(RefreshSession.token_hash == token_digest))
     if not session:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
@@ -187,14 +234,17 @@ def refresh_tokens(payload: RefreshRequest, request: Request, db: Session = Depe
             {"family_id": session.family_id, "revoked_at": now},
         )
         db.commit()
+        _clear_auth_cookies(response)
         record_access_log(db, action="auth.refresh_reuse_detected", status_val="denied", user_id=session.user_id, resource_type="refresh_session", resource_id=str(session.id), request=request)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token already used; session family revoked")
 
     if session.expires_at <= now:
+        _clear_auth_cookies(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired")
 
     user = db.get(InternalUser, session.user_id)
     if not user or user.status != "active":
+        _clear_auth_cookies(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
 
     session.revoked_at = now
@@ -204,23 +254,33 @@ def refresh_tokens(payload: RefreshRequest, request: Request, db: Session = Depe
         session.replaced_by_session_id = new_sess.id
         db.commit()
 
+    _set_auth_cookies(response, request, new_tokens)
     record_access_log(db, action="auth.refresh", status_val="success", user_id=user.id, actor_email=user.email, request=request)
     return new_tokens
 
 
 @router.post("/logout")
-def logout(payload: RefreshRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, bool]:
-    session = db.scalar(select(RefreshSession).where(RefreshSession.token_hash == hash_token(payload.refresh_token)))
-    if session and session.revoked_at is None:
-        session.revoked_at = datetime.now(timezone.utc)
-        db.commit()
-        record_access_log(db, action="auth.logout", status_val="success", user_id=session.user_id, resource_type="refresh_session", resource_id=str(session.id), request=request)
+def logout(
+    request: Request,
+    response: Response,
+    payload: RefreshRequest | None = Body(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    raw_refresh = (payload.refresh_token if payload else None) or request.cookies.get("veridox_refresh_token")
+    if raw_refresh:
+        session = db.scalar(select(RefreshSession).where(RefreshSession.token_hash == hash_token(raw_refresh)))
+        if session and session.revoked_at is None:
+            session.revoked_at = datetime.now(timezone.utc)
+            db.commit()
+            record_access_log(db, action="auth.logout", status_val="success", user_id=session.user_id, resource_type="refresh_session", resource_id=str(session.id), request=request)
+    _clear_auth_cookies(response)
     return {"logged_out": True}
 
 
 @router.post("/logout-all")
 def logout_all_sessions(
     request: Request,
+    response: Response,
     user: InternalUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
@@ -230,6 +290,7 @@ def logout_all_sessions(
         {"user_id": user.id, "revoked_at": now},
     ).scalar_one()
     db.commit()
+    _clear_auth_cookies(response)
     record_access_log(db, action="auth.logout_all", status_val="success", user_id=user.id, actor_email=user.email, request=request, details={"revoked_count": revoked_count})
     return {"revoked_count": revoked_count}
 

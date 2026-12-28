@@ -29,8 +29,6 @@ export interface UserProfile {
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api/v1";
-const ACCESS_KEY = "veridox_access_token";
-const REFRESH_KEY = "veridox_refresh_token";
 let refreshPromise: Promise<boolean> | null = null;
 
 function notifyAuthChanged(): void {
@@ -40,26 +38,16 @@ function notifyAuthChanged(): void {
 }
 
 export function getStoredTokens(): { access: string | null; refresh: string | null } {
-  if (typeof window === "undefined") return { access: null, refresh: null };
-  return {
-    access: window.sessionStorage.getItem(ACCESS_KEY),
-    refresh: window.sessionStorage.getItem(REFRESH_KEY),
-  };
+  return { access: null, refresh: null };
 }
 
-export function storeTokens(access: string, refresh: string, opts?: { silent?: boolean }): void {
-  if (typeof window === "undefined") return;
-  window.sessionStorage.setItem(ACCESS_KEY, access);
-  window.sessionStorage.setItem(REFRESH_KEY, refresh);
+export function storeTokens(_access: string, _refresh: string, opts?: { silent?: boolean }): void {
   if (!opts?.silent) {
     notifyAuthChanged();
   }
 }
 
 export function clearTokens(opts?: { silent?: boolean }): void {
-  if (typeof window === "undefined") return;
-  window.sessionStorage.removeItem(ACCESS_KEY);
-  window.sessionStorage.removeItem(REFRESH_KEY);
   if (!opts?.silent) {
     notifyAuthChanged();
   }
@@ -67,23 +55,21 @@ export function clearTokens(opts?: { silent?: boolean }): void {
 
 async function tryRefreshTokens(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
-  const { refresh } = getStoredTokens();
-  if (!refresh) return false;
 
   refreshPromise = (async () => {
     try {
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refresh }),
+        body: "{}",
         cache: "no-store",
       });
       if (!res.ok) {
         clearTokens();
         return false;
       }
-      const tokens = (await res.json()) as TokenResponse;
-      storeTokens(tokens.access_token, tokens.refresh_token);
+      notifyAuthChanged();
       return true;
     } catch {
       clearTokens();
@@ -97,15 +83,16 @@ async function tryRefreshTokens(): Promise<boolean> {
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}, allowRefresh = true): Promise<T> {
-  const { access } = getStoredTokens();
   const headers = new Headers(init.headers || {});
   if (!headers.has("Content-Type") && init.body) {
     headers.set("Content-Type", "application/json");
   }
-  if (access && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${access}`);
-  }
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers, cache: "no-store" });
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+    cache: "no-store",
+  });
 
   if (res.status === 401 && allowRefresh && !path.startsWith("/auth/login") && !path.startsWith("/auth/refresh")) {
     const refreshed = await tryRefreshTokens();
@@ -189,24 +176,21 @@ export async function updateAlertStatus(
 }
 
 export function getNotificationStreamUrl(since?: string | null): string | null {
-  const { access } = getStoredTokens();
-  if (!access) return null;
-  const params = new URLSearchParams({ token: access });
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams();
   if (since) params.set("since", since);
-  return `${API_BASE}/notifications/stream?${params.toString()}`;
+  const qs = params.toString();
+  return qs ? `${API_BASE}/notifications/stream?${qs}` : `${API_BASE}/notifications/stream`;
 }
 
 export async function logoutUser(): Promise<void> {
-  const { refresh } = getStoredTokens();
-  // Clear client tokens first so concurrent requests or listeners never reuse stale credentials.
   clearTokens({ silent: true });
-  if (refresh) {
-    await fetch(`${API_BASE}/auth/logout`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refresh }),
-      cache: "no-store",
-    }).catch(() => undefined);
-  }
+  await fetch(`${API_BASE}/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+    cache: "no-store",
+  }).catch(() => undefined);
   notifyAuthChanged();
 }

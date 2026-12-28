@@ -3,13 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Copy, Download, Eye, FileCode2, FileText, Pencil, Play, Plus, Printer, Save, Trash2, X } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
-import { DeleteConfirmDialog, type DeleteMode } from "@/components/DeleteConfirmDialog";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { EmptyState, LoadingState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { StandardTabs } from "@/components/StandardTabs";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useClientWorkspace } from "@/contexts/ClientContext";
-import { apiFetch, getStoredTokens } from "@/services/api";
+import { apiFetch } from "@/services/api";
 
 interface ClientOption {
   id: string;
@@ -320,9 +320,8 @@ export default function ReportsPage() {
   }
 
   async function downloadRun(run: ReportRun) {
-    const { access } = getStoredTokens();
     const res = await fetch(`${API_BASE}/report-runs/${run.id}/download`, {
-      headers: access ? { Authorization: `Bearer ${access}` } : {},
+      credentials: "include",
     });
     if (!res.ok) {
       setError("Failed to download report");
@@ -371,7 +370,7 @@ export default function ReportsPage() {
     }
   }
 
-  async function confirmDeleteReportItem(mode: DeleteMode) {
+  async function confirmDeleteReportItem() {
     if (!pendingDelete) return;
     setDeleting(true);
     setError(null);
@@ -379,10 +378,10 @@ export default function ReportsPage() {
     try {
       const endpoint =
         pendingDelete.kind === "run"
-          ? `/report-runs/${pendingDelete.id}?mode=${mode}`
+          ? `/report-runs/${pendingDelete.id}`
           : pendingDelete.kind === "schedule"
-            ? `/report-schedules/${pendingDelete.id}?mode=${mode}`
-            : `/report-templates/${pendingDelete.id}?mode=${mode}`;
+            ? `/report-schedules/${pendingDelete.id}`
+            : `/report-templates/${pendingDelete.id}`;
       await apiFetch(endpoint, { method: "DELETE" });
       const kindLabel =
         pendingDelete.kind === "run"
@@ -390,11 +389,7 @@ export default function ReportsPage() {
           : pendingDelete.kind === "schedule"
             ? "schedule"
             : "template";
-      setMessage(
-        mode === "soft"
-          ? `Archived ${kindLabel} "${pendingDelete.label}".`
-          : `Permanently deleted ${kindLabel} "${pendingDelete.label}".`,
-      );
+      setMessage(`Deleted ${kindLabel} "${pendingDelete.label}".`);
       if (pendingDelete.kind === "template" && activeTplId === pendingDelete.id) {
         setActiveTplId("");
         setTplName("");
@@ -489,7 +484,7 @@ export default function ReportsPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="vx-page-stack">
       <PageHeader
         title="Reports &amp; Automated Scheduling"
         subtitle="Client-wise monthly, quarterly, and yearly audit reports powered by the Cypraon dynamic HTML template engine."
@@ -934,31 +929,13 @@ export default function ReportsPage() {
         itemName={pendingDelete?.label}
         description={
           pendingDelete?.kind === "run"
-            ? "Choose whether to archive this report (soft delete) or permanently remove it from the database."
+            ? "Delete this generated report? This action cannot be undone."
             : pendingDelete?.kind === "schedule"
-              ? "Choose whether to deactivate this schedule (soft delete) or permanently remove it."
-              : "Choose whether to archive this template (soft delete) or permanently remove it from the database."
+              ? "Delete this report schedule? This action cannot be undone."
+              : "Delete this report template? This action cannot be undone."
         }
-        supportsSoftDelete
-        defaultMode="soft"
-        softLabel={
-          pendingDelete?.kind === "run"
-            ? "Soft Delete (Archive Report)"
-            : pendingDelete?.kind === "schedule"
-              ? "Soft Delete (Pause Schedule)"
-              : "Soft Delete (Archive Template)"
-        }
-        softDescription={
-          pendingDelete?.kind === "run"
-            ? "Marks the report as archived while retaining its audit history."
-            : pendingDelete?.kind === "schedule"
-              ? "Deactivates the schedule without deleting historical configuration."
-              : "Hides the template from active lists while preserving historical reports that used it."
-        }
-        hardLabel="Hard Delete (Permanent)"
-        hardDescription="Permanently deletes this record from the database. Cannot be undone."
         busy={deleting}
-        onConfirm={(mode) => void confirmDeleteReportItem(mode)}
+        onConfirm={() => void confirmDeleteReportItem()}
         onCancel={() => setPendingDelete(null)}
       />
     </div>

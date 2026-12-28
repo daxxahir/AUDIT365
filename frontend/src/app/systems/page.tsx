@@ -451,7 +451,7 @@ export default function SystemsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="vx-page-stack">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="vx-page-title">
@@ -512,7 +512,7 @@ export default function SystemsPage() {
       ) : (
         <>
           {activeTab === "overview" && (
-            <div className="space-y-6">
+            <div className="vx-page-stack">
               <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
                 <div className="vx-card p-4">
                   <div className="flex items-center justify-between text-xs font-medium text-slate-500 uppercase tracking-wider">
@@ -617,7 +617,7 @@ export default function SystemsPage() {
           )}
 
           {activeTab === "health" && (
-            <div className="space-y-6">
+            <div className="vx-page-stack">
               <div className="space-y-3">
                 <h2 className="vx-section-title">Configured Connectors ({connectors.length})</h2>
                 <div className="vx-table-wrap">
@@ -713,7 +713,7 @@ export default function SystemsPage() {
           )}
 
           {activeTab === "config" && (
-            <div className="space-y-6">
+            <div className="vx-page-stack">
               <form onSubmit={handleRegisterSystem} className="vx-card space-y-3 p-4 sm:p-5">
                 <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
                   <Settings2 className="h-4 w-4 text-[#0F766E]" />

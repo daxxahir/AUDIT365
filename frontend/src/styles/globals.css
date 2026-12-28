@@ -18,6 +18,10 @@
   --accent-teal: #0f766e;
   --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.04);
   --shadow-elevated: 0 8px 20px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --vx-page-pad: clamp(0.75rem, 2vw, 1.5rem);
+  --vx-card-pad: clamp(0.75rem, 1.6vw, 1.25rem);
+  --vx-section-gap: clamp(0.75rem, 1.5vw, 1.25rem);
+  --vx-grid-gap: clamp(0.625rem, 1.2vw, 1rem);
 }
 
 @layer base {
@@ -156,5 +160,30 @@
 
   .vx-btn-success-solid {
     @apply inline-flex cursor-pointer items-center justify-center gap-1 h-7 rounded-md bg-[#0F766E] px-2.5 py-1 text-xs font-medium text-white shadow-sm hover:bg-[#0d645d] disabled:opacity-50 disabled:pointer-events-none transition-colors;
+  }
+
+  .vx-page-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vx-section-gap);
+  }
+
+  .vx-grid-adaptive {
+    gap: var(--vx-grid-gap);
+  }
+
+  .vx-card-pad {
+    padding: var(--vx-card-pad);
+  }
+}
+
+@media (pointer: coarse) {
+  .vx-input,
+  .vx-btn-primary,
+  .vx-btn-secondary,
+  .vx-btn-danger-outline,
+  .vx-btn-accent-outline,
+  .vx-btn-success-solid {
+    min-height: 44px;
   }
 }

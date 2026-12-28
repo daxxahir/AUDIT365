@@ -77,38 +77,59 @@ export default function EventsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const reqIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const eventsRef = useRef<EventItem[]>([]);
+  eventsRef.current = events;
 
-  const loadAll = useCallback(async (opts?: { q?: string; category?: string; clientId?: string }) => {
+  const loadAll = useCallback(async (opts?: { q?: string; category?: string; clientId?: string; incremental?: boolean }) => {
     const reqId = ++reqIdRef.current;
-    setLoading(true);
-    setError(null);
+    if (!opts?.incremental) {
+      abortRef.current?.abort();
+      abortRef.current = new AbortController();
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const params = new URLSearchParams({ limit: "250" });
+      const params = new URLSearchParams();
       if (opts?.q?.trim()) params.set("q", opts.q.trim());
       if (opts?.category && opts.category !== "all") params.set("event_category", opts.category);
       if (opts?.clientId && opts.clientId !== "all") params.set("client_id", opts.clientId);
+      if (opts?.incremental && eventsRef.current.length > 0) {
+        const maxSeq = Math.max(...eventsRef.current.map((e) => e.sequence_no || 0));
+        if (maxSeq > 0) params.set("after_sequence", String(maxSeq));
+      }
 
+      const signal = abortRef.current?.signal;
       const [evs, anoms] = await Promise.all([
-        apiFetch<EventItem[]>(`/events?${params.toString()}`),
-        apiFetch<AnomalyItem[]>("/anomalies").catch(() => [] as AnomalyItem[]),
+        apiFetch<EventItem[]>(`/events?${params.toString()}`, { signal }),
+        opts?.incremental ? Promise.resolve(anomalies) : apiFetch<AnomalyItem[]>("/anomalies", { signal }).catch(() => [] as AnomalyItem[]),
       ]);
       if (reqId !== reqIdRef.current) return;
       const scopedEvents =
         opts?.clientId && opts.clientId !== "all"
           ? evs.filter((ev) => ev.client_id === opts.clientId)
           : evs;
-      setEvents(scopedEvents);
-      setAnomalies(anoms);
+      if (opts?.incremental && scopedEvents.length > 0) {
+        setEvents((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          const fresh = scopedEvents.filter((e) => !seen.has(e.id));
+          return fresh.length > 0 ? [...fresh, ...prev] : prev;
+        });
+      } else if (!opts?.incremental) {
+        setEvents(scopedEvents);
+        setAnomalies(anoms);
+      }
       setPendingNewCount(0);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       if (reqId !== reqIdRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load events");
     } finally {
-      if (reqId === reqIdRef.current) {
+      if (reqId === reqIdRef.current && !opts?.incremental) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [anomalies]);
 
   useEffect(() => {
     setClientFilter(activeClientId);
@@ -116,16 +137,19 @@ export default function EventsPage() {
   }, [activeClientId, workspaceVersion]);
 
   useEffect(() => {
-    void loadAll({ q: search, category: categoryFilter, clientId: clientFilter });
+    const timer = window.setTimeout(() => {
+      void loadAll({ q: search, category: categoryFilter, clientId: clientFilter });
+    }, 220);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categoryFilter, clientFilter]);
+  }, [search, categoryFilter, clientFilter]);
 
   useEffect(() => {
     function onLiveAlert() {
       if (livePaused) {
         setPendingNewCount((c) => c + 1);
       } else {
-        void loadAll({ q: search, category: categoryFilter, clientId: clientFilter });
+        void loadAll({ q: search, category: categoryFilter, clientId: clientFilter, incremental: true });
       }
     }
     window.addEventListener("veridox-auth-changed", onLiveAlert);

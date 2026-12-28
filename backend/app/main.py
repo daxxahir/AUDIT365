@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.v1.agents import router as agents_router
 from app.api.v1.audit_management import router as audit_management_router
@@ -34,25 +35,35 @@ logger = logging.getLogger("veridox.app")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if settings.app_env.lower() == "production":
+        if settings.jwt_secret_key == "dev-only-change-in-production-32-bytes" or len(settings.jwt_secret_key) < 32:
+            raise RuntimeError("Production startup blocked: JWT_SECRET_KEY must be set to a strong 32+ char secret.")
+        if not settings.connector_encryption_key or settings.connector_encryption_key == settings.jwt_secret_key:
+            raise RuntimeError("Production startup blocked: CONNECTOR_ENCRYPTION_KEY must be set and distinct from JWT_SECRET_KEY.")
+        if "veridox_dev_password" in settings.database_url:
+            raise RuntimeError("Production startup blocked: default dev database password cannot be used in production.")
     logger.info("VERIDOX backend starting (env=%s, version=%s)", settings.app_env, settings.app_version)
     yield
     logger.info("VERIDOX backend shutting down")
 
 
 def create_app() -> FastAPI:
+    is_prod = settings.app_env.lower() == "production"
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        openapi_url=f"{settings.api_v1_prefix}/openapi.json",
-        docs_url=f"{settings.api_v1_prefix}/docs",
-        redoc_url=f"{settings.api_v1_prefix}/redoc",
+        openapi_url=None if is_prod else f"{settings.api_v1_prefix}/openapi.json",
+        docs_url=None if is_prod else f"{settings.api_v1_prefix}/docs",
+        redoc_url=None if is_prod else f"{settings.api_v1_prefix}/redoc",
         lifespan=lifespan,
     )
 
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

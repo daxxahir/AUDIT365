@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Save, Search, Trash2 } from "lucide-react";
 import { AlertBanner } from "@/components/AlertBanner";
-import { DeleteConfirmDialog, type DeleteMode } from "@/components/DeleteConfirmDialog";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { LoadingState } from "@/components/EmptyState";
 import { useTableSort } from "@/components/SortableTable";
 import { useAuth } from "@/contexts/AuthContext";
@@ -188,18 +188,14 @@ export function RoleManagementPanel({ onRolesChanged }: { onRolesChanged?: () =>
     }
   }
 
-  async function confirmDeleteRole(mode: DeleteMode) {
+  async function confirmDeleteRole() {
     if (!pendingDeleteRole) return;
     setDeleting(true);
     setError(null);
     setMessage(null);
     try {
-      await apiFetch(`/roles/${pendingDeleteRole.id}?mode=${mode}`, { method: "DELETE" });
-      setMessage(
-        mode === "soft"
-          ? `Archived role "${pendingDeleteRole.name}" (permissions cleared).`
-          : `Permanently deleted role "${pendingDeleteRole.name}".`,
-      );
+      await apiFetch(`/roles/${pendingDeleteRole.id}`, { method: "DELETE" });
+      setMessage(`Deleted role "${pendingDeleteRole.name}".`);
       setPendingDeleteRole(null);
       await load();
       onRolesChanged?.();
@@ -215,7 +211,7 @@ export function RoleManagementPanel({ onRolesChanged }: { onRolesChanged?: () =>
   }
 
   return (
-    <div className="space-y-5">
+    <div className="vx-page-stack">
       {error && <AlertBanner variant="error">{error}</AlertBanner>}
       {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
@@ -285,7 +281,7 @@ export function RoleManagementPanel({ onRolesChanged }: { onRolesChanged?: () =>
         </form>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-12 items-start">
+      <div className="grid vx-grid-adaptive lg:grid-cols-12 items-start">
         <div className="lg:col-span-4 space-y-2">
           {sortedItems.map((r) => {
             const active = r.id === selectedRoleId;
@@ -315,25 +311,24 @@ export function RoleManagementPanel({ onRolesChanged }: { onRolesChanged?: () =>
                     <span className="text-[11px] font-mono text-slate-500 tabular-nums">
                       {r.permissions.length} perms
                     </span>
-                    {r.is_system ? (
+                    {r.is_system && (
                       <span className="text-[10px] font-medium rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-1.5 py-0.5">
                         System
                       </span>
-                    ) : (
-                      canManage && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPendingDeleteRole(r);
-                          }}
-                          className="p-1 text-slate-400 hover:text-red-600 rounded"
-                          title="Delete custom role"
-                          aria-label={`Delete ${r.name}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )
+                    )}
+                    {canManage && r.name !== "Super Admin" && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingDeleteRole(r);
+                        }}
+                        className="p-1 text-slate-400 hover:text-red-600 rounded"
+                        title="Delete role"
+                        aria-label={`Delete ${r.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     )}
                   </div>
                 </div>
@@ -345,7 +340,7 @@ export function RoleManagementPanel({ onRolesChanged }: { onRolesChanged?: () =>
           })}
         </div>
 
-        <div className="lg:col-span-8 vx-card p-4 sm:p-5 space-y-4">
+        <div className="lg:col-span-8 vx-card vx-card-pad space-y-4">
           {selectedRole ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -458,17 +453,11 @@ export function RoleManagementPanel({ onRolesChanged }: { onRolesChanged?: () =>
 
       <DeleteConfirmDialog
         open={Boolean(pendingDeleteRole)}
-        title="Delete Custom Role"
+        title="Delete Role"
         itemName={pendingDeleteRole?.name}
-        description="Choose whether to soft-archive this role (revoking its permissions while preserving history) or permanently delete it."
-        supportsSoftDelete
-        defaultMode="soft"
-        softLabel="Soft Delete (Archive Role)"
-        softDescription="Revokes all role permissions and marks it archived while preserving historical references."
-        hardLabel="Hard Delete (Permanent)"
-        hardDescription="Permanently removes the role from the database. Assigned users must be reassigned first."
+        description="Delete this role? Assigned users must be reassigned first. This action cannot be undone."
         busy={deleting}
-        onConfirm={(mode) => void confirmDeleteRole(mode)}
+        onConfirm={() => void confirmDeleteRole()}
         onCancel={() => setPendingDeleteRole(null)}
       />
     </div>

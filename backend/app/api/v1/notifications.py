@@ -37,6 +37,8 @@ def _authenticate_stream_user(token: str | None, request: Request, db: Session) 
         if auth_header.lower().startswith("bearer "):
             raw_token = auth_header[7:].strip()
     if not raw_token:
+        raw_token = request.cookies.get("veridox_access_token")
+    if not raw_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     try:
         payload = decode_access_token(raw_token)

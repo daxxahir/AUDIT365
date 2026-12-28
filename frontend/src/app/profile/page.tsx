@@ -70,7 +70,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="vx-page-stack">
       <div>
         <h1 className="vx-page-title">My Profile &amp; Sessions</h1>
         <p className="vx-page-subtitle">Manage your account credentials and active refresh sessions.</p>
@@ -78,7 +78,7 @@ export default function ProfilePage() {
       {error && <AlertBanner variant="error">{error}</AlertBanner>}
       {message && <AlertBanner variant="success">{message}</AlertBanner>}
 
-      <div className="grid gap-6 lg:grid-cols-2 items-start">
+      <div className="grid vx-grid-adaptive lg:grid-cols-2 items-start">
         {user && (
           <div className="vx-card p-5 space-y-3">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Account Details</div>
@@ -86,7 +86,7 @@ export default function ProfilePage() {
             <div className="text-sm text-slate-600 dark:text-slate-300">{user.email}</div>
             <div className="flex flex-wrap gap-1.5 pt-1">
               {(user.roles.length ? user.roles : ["None"]).map((r) => (
-                <span key={r} className="rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                <span key={r} className="rounded-md bg-[#102B3F]/5 dark:bg-[#0F766E]/15 border border-[#102B3F]/20 dark:border-[#0F766E]/40 px-2 py-0.5 text-xs font-medium text-[#102B3F] dark:text-teal-300">
                   {r}
                 </span>
               ))}

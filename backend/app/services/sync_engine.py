@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -28,6 +29,40 @@ from app.services.realtime_alerts import notify_users, resolve_alert_recipients
 logger = logging.getLogger("veridox.sync_engine")
 
 LIVE_PULL_TYPES = ("frappe", "rest_api", "zoho_bigin")
+_RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
+
+
+def _request_with_retry(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    max_retries: int = 2,
+) -> httpx.Response:
+    """Execute an HTTP request with bounded retry on transient timeouts, transport errors, and 429/5xx."""
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            if method.upper() == "GET":
+                resp = client.get(url, params=params, headers=headers) if headers is not None else client.get(url, params=params)
+            else:
+                resp = client.request(method, url, params=params, headers=headers)
+            if resp.status_code in _RETRYABLE_STATUS_CODES and attempt < max_retries:
+                retry_after = resp.headers.get("Retry-After")
+                delay = min(float(retry_after), 3.0) if (retry_after and retry_after.isdigit()) else 0.8 * (attempt + 1)
+                time.sleep(delay)
+                continue
+            return resp
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise
+    assert last_exc is not None
+    raise last_exc
 
 
 def _parse_frappe_dt(val: str | None) -> datetime | None:
@@ -138,7 +173,7 @@ def _fetch_frappe_incremental(
         if last_creation:
             params["filters"] = json.dumps([[doctype, "creation", ">=", last_creation]])
 
-        resp = client.get(endpoint, params=params)
+        resp = _request_with_retry(client, "GET", endpoint, params=params)
         if resp.status_code != 200:
             return rows, max_creation, max_names, f"{doctype} API returned HTTP {resp.status_code}"
         batch = resp.json().get("data", [])
@@ -209,7 +244,8 @@ def sync_single_system(
     new_ver_names: set[str] = set()
     new_act_names: set[str] = set()
 
-    with httpx.Client(base_url=clean_url, headers=headers, timeout=20.0, follow_redirects=True) as client:
+    http_timeout = httpx.Timeout(connect=10.0, read=30.0, write=15.0, pool=10.0)
+    with httpx.Client(base_url=clean_url, headers=headers, timeout=http_timeout, follow_redirects=True) as client:
         if connector.connector_type == "zoho_bigin":
             zoho_cp = db.scalar(
                 select(CollectionCheckpoint).where(
@@ -221,44 +257,69 @@ def sync_single_system(
             last_mod_str = zoho_cp.cursor_value if zoho_cp else None
             req_headers = {"If-Modified-Since": last_mod_str} if last_mod_str else {}
             max_mod_dt = parse_zoho_dt(last_mod_str)
+            succeeded_modules = 0
+            last_http_exc: httpx.HTTPError | None = None
 
             for mod_name in DEFAULT_BIGIN_MODULES:
-                resp = client.get(
-                    f"/bigin/v2/{mod_name}",
-                    params={"fields": "id,Modified_Time,Created_Time,Created_By,Modified_By", "per_page": 200},
-                    headers=req_headers,
-                )
-                if resp.status_code == 204:
-                    continue
-                if resp.status_code != 200:
-                    warnings.append(f"Zoho Bigin {mod_name} returned HTTP {resp.status_code}")
-                    continue
-                for rec in resp.json().get("data", []) if resp.content else []:
-                    rec_id = rec.get("id")
-                    mod_time_str = rec.get("Modified_Time") or rec.get("Created_Time")
-                    mod_dt = parse_zoho_dt(mod_time_str)
-                    if mod_dt and (max_mod_dt is None or mod_dt > max_mod_dt):
-                        max_mod_dt = mod_dt
-                    actor = rec.get("Modified_By") or rec.get("Created_By") or {}
-                    actor_name = actor.get("name") if isinstance(actor, dict) else None
-                    actor_email = actor.get("email") if isinstance(actor, dict) else None
-                    items.append(
-                        EventIngestItem(
-                            event_type=f"zoho_bigin.{mod_name.lower()}.record_change",
-                            event_category="Application Activity",
-                            event_source="zoho_bigin_sync",
-                            actor_id=str(actor.get("id")) if isinstance(actor, dict) and actor.get("id") else actor_email,
-                            actor_name=actor_name,
-                            actor_type="known" if (actor_name or actor_email) else "unknown",
-                            component_type="Zoho Bigin Module",
-                            component_name=mod_name,
-                            record_id=str(rec_id) if rec_id else None,
-                            new_value=mod_time_str,
-                            source_event_id=f"zoho-{mod_name}-{rec_id}-{mod_time_str or 'na'}",
-                            occurred_at=mod_dt,
-                            metadata={"module": mod_name, "record_id": rec_id, "actor_email": actor_email},
+                page = 1
+                while True:
+                    try:
+                        resp = _request_with_retry(
+                            client,
+                            "GET",
+                            f"/bigin/v2/{mod_name}",
+                            params={
+                                "fields": "id,Modified_Time,Created_Time,Created_By,Modified_By",
+                                "per_page": 200,
+                                "page": page,
+                            },
+                            headers=req_headers,
                         )
-                    )
+                    except httpx.HTTPError as exc:
+                        last_http_exc = exc
+                        warnings.append(f"Zoho Bigin {mod_name} request timed out or failed: {exc}")
+                        break
+
+                    if resp.status_code in (204, 304):
+                        succeeded_modules += 1
+                        break
+                    if resp.status_code != 200:
+                        warnings.append(f"Zoho Bigin {mod_name} returned HTTP {resp.status_code}")
+                        break
+                    succeeded_modules += 1
+                    payload = resp.json() if resp.content else {}
+                    for rec in payload.get("data", []):
+                        rec_id = rec.get("id")
+                        mod_time_str = rec.get("Modified_Time") or rec.get("Created_Time")
+                        mod_dt = parse_zoho_dt(mod_time_str)
+                        if mod_dt and (max_mod_dt is None or mod_dt > max_mod_dt):
+                            max_mod_dt = mod_dt
+                        actor = rec.get("Modified_By") or rec.get("Created_By") or {}
+                        actor_name = actor.get("name") if isinstance(actor, dict) else None
+                        actor_email = actor.get("email") if isinstance(actor, dict) else None
+                        items.append(
+                            EventIngestItem(
+                                event_type=f"zoho_bigin.{mod_name.lower()}.record_change",
+                                event_category="Application Activity",
+                                event_source="zoho_bigin_sync",
+                                actor_id=str(actor.get("id")) if isinstance(actor, dict) and actor.get("id") else actor_email,
+                                actor_name=actor_name,
+                                actor_type="known" if (actor_name or actor_email) else "unknown",
+                                component_type="Zoho Bigin Module",
+                                component_name=mod_name,
+                                record_id=str(rec_id) if rec_id else None,
+                                new_value=mod_time_str,
+                                source_event_id=f"zoho-{mod_name}-{rec_id}-{mod_time_str or 'na'}",
+                                occurred_at=mod_dt,
+                                metadata={"module": mod_name, "record_id": rec_id, "actor_email": actor_email},
+                            )
+                        )
+                    info = payload.get("info") if isinstance(payload, dict) else None
+                    if not isinstance(info, dict) or not info.get("more_records"):
+                        break
+                    page += 1
+            if succeeded_modules == 0 and last_http_exc is not None:
+                raise last_http_exc
             if max_mod_dt is not None:
                 if not zoho_cp:
                     zoho_cp = CollectionCheckpoint(
@@ -272,7 +333,7 @@ def sync_single_system(
                 zoho_cp.updated_at = datetime.now(timezone.utc)
 
         elif connector.connector_type == "rest_api":
-            resp = client.get("/")
+            resp = _request_with_retry(client, "GET", "/")
             body_hash = hashlib.sha256(resp.content).hexdigest()
             sec_headers = {
                 h: resp.headers.get(h)

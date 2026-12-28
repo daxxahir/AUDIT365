@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
 import uuid
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -10,7 +8,6 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from cryptography.fernet import Fernet
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -254,12 +251,6 @@ class _HTMLInventoryParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag.lower() == "form":
             self._current_form = None
-
-
-def _decrypt_secret(encrypted: str) -> str:
-    raw_key = get_settings().jwt_secret_key.encode("utf-8")
-    derived = base64.urlsafe_b64encode(hashlib.sha256(raw_key).digest())
-    return Fernet(derived).decrypt(encrypted.encode("utf-8")).decode("utf-8").strip()
 
 
 def _trunc(value: Any, limit: int = 255) -> str:
@@ -734,6 +725,8 @@ def discover_system_inventory(
 @router.get("/systems/{system_id}/inventory-summary")
 def get_system_inventory_summary(
     system_id: uuid.UUID,
+    counts_only: bool = Query(default=False),
+    object_type: str | None = Query(default=None),
     user: InternalUser = Depends(require_permission("systems.read")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -742,13 +735,47 @@ def get_system_inventory_summary(
         select(DiscoveryJob).where(DiscoveryJob.system_id == system_id).order_by(DiscoveryJob.started_at.desc()).limit(1)
     )
     if not latest_job:
-        return {"forms": [], "fields": [], "files": [], "limitations": []}
+        return {
+            "forms": [],
+            "fields": [],
+            "files": [],
+            "forms_count": 0,
+            "fields_count": 0,
+            "files_count": 0,
+            "limitations": [],
+        }
 
-    objs = db.scalars(select(DiscoveredObject).where(DiscoveredObject.job_id == latest_job.id)).all()
+    count_rows = db.execute(
+        select(DiscoveredObject.object_type, func.count())
+        .where(DiscoveredObject.job_id == latest_job.id)
+        .group_by(DiscoveredObject.object_type)
+    ).all()
+    type_counts = {str(r[0]): int(r[1]) for r in count_rows}
+
+    if counts_only:
+        return {
+            "job_id": str(latest_job.id),
+            "discovered_at": latest_job.started_at.isoformat(),
+            "limitations": latest_job.limitations,
+            "forms_count": type_counts.get("form", 0),
+            "fields_count": type_counts.get("field", 0),
+            "files_count": type_counts.get("file", 0),
+            "forms": [],
+            "fields": [],
+            "files": [],
+        }
+
+    stmt = select(DiscoveredObject).where(DiscoveredObject.job_id == latest_job.id)
+    if object_type:
+        stmt = stmt.where(DiscoveredObject.object_type == object_type)
+    objs = db.scalars(stmt).all()
     return {
         "job_id": str(latest_job.id),
         "discovered_at": latest_job.started_at.isoformat(),
         "limitations": latest_job.limitations,
+        "forms_count": type_counts.get("form", 0),
+        "fields_count": type_counts.get("field", 0),
+        "files_count": type_counts.get("file", 0),
         "forms": [o.properties for o in objs if o.object_type == "form"],
         "fields": [o.properties for o in objs if o.object_type == "field"],
         "files": [o.properties for o in objs if o.object_type == "file"],

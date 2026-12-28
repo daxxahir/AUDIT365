@@ -383,7 +383,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <div className="flex-1 flex flex-col min-w-0">
-          <header className="sticky top-0 z-30 h-14 shrink-0 bg-white dark:bg-slate-900 border-b border-[#E2E8F0] dark:border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2">
+          <header className="sticky top-0 z-30 h-14 shrink-0 bg-white dark:bg-slate-900 border-b border-[#E2E8F0] dark:border-slate-800 px-[var(--vx-page-pad)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
@@ -434,7 +434,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </nav>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <QuickCreateMenu user={user} />
               <GlobalSearch authenticated={Boolean(user)} />
               <KeyboardShortcuts authenticated={Boolean(user)} />
@@ -449,8 +449,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          <main id="main-content" className="flex-1 min-w-0 p-4 sm:p-5 lg:p-6">
-            <div className="mx-auto w-full max-w-[1440px]">
+          <main id="main-content" className="flex-1 min-w-0 p-[var(--vx-page-pad)] pb-[calc(var(--vx-page-pad)+env(safe-area-inset-bottom))]">
+            <div className="mx-auto w-full max-w-[1680px]">
               {routeDenied ? (
                 <div
                   className="vx-card-elevated p-6 sm:p-8 max-w-xl mx-auto mt-8 text-center space-y-3"

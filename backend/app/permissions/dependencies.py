@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.logging import request_id_ctx
 from app.core.security import decode_access_token
 from app.database.session import get_db
+from app.middleware.request_id import get_client_ip
 from app.models.identity import (
     AuditAccessLog,
     InternalUser,
@@ -142,7 +143,7 @@ def record_access_log(
         resource_type=resource_type,
         resource_id=resource_id,
         status=status_val,
-        ip_address=request.client.host if request and request.client else None,
+        ip_address=get_client_ip(request) if request else None,
         user_agent=request.headers.get("user-agent") if request else None,
         request_id=request_id_ctx.get(),
         details=details or {},
@@ -165,13 +166,15 @@ def record_access_log(
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> InternalUser:
-    if credentials is None:
+    raw_token = credentials.credentials if credentials is not None else request.cookies.get("veridox_access_token")
+    if not raw_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     try:
-        payload = decode_access_token(credentials.credentials)
+        payload = decode_access_token(raw_token)
         user_id = uuid.UUID(payload["sub"])
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")

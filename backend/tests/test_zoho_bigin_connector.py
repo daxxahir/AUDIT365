@@ -153,3 +153,85 @@ def test_zoho_bigin_inventory_discovery_exchanges_code_and_returns_forms_fields_
         stored = json.loads(decrypt_connector_secret(cred.encrypted_secret))
         assert stored["refresh_token"] == "1000.persisted.refresh"
         assert "grant_code" not in stored
+
+
+def test_zoho_sync_retries_and_survives_partial_module_timeouts(monkeypatch: Any) -> None:
+    """Transient Zoho Bigin timeouts retry automatically and single-module timeouts do not abort other modules."""
+    monkeypatch.setattr("app.services.sync_engine.time.sleep", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("app.connectors.zoho_bigin.time.sleep", lambda *_args, **_kwargs: None)
+
+    attempts: dict[str, int] = {}
+    force_all_timeout = {"enabled": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith("https://accounts.zoho.in/oauth/v2/token"):
+            return httpx.Response(200, json={"access_token": "tok-sync-1", "expires_in": 3600})
+
+        path = request.url.path
+        attempts[path] = attempts.get(path, 0) + 1
+        if force_all_timeout["enabled"]:
+            raise httpx.ReadTimeout("timed out", request=request)
+
+        if path == "/bigin/v2/Contacts":
+            if attempts[path] == 1:
+                raise httpx.ReadTimeout("timed out", request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "c-101",
+                            "Modified_Time": "2026-12-28T10:00:00+05:30",
+                            "Modified_By": {"id": "u-1", "name": "Hirenji", "email": "hirenji@example.com"},
+                        }
+                    ]
+                },
+            )
+        if path == "/bigin/v2/Deals":
+            raise httpx.ReadTimeout("timed out", request=request)
+        if path == "/bigin/v2/Accounts":
+            return httpx.Response(304)
+        return httpx.Response(204)
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.Client
+
+    def fake_client(*args: Any, **kwargs: Any) -> httpx.Client:
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr("app.connectors.zoho_bigin.httpx.Client", fake_client)
+    monkeypatch.setattr("app.services.sync_engine.httpx.Client", fake_client)
+
+    client = TestClient(app)
+    client.post("/api/v1/auth/bootstrap", json={"email": "admin@veridox.internal", "display_name": "Admin", "password": "StrongPass!2026#"})
+    tok = client.post("/api/v1/auth/login", json={"email": "admin@veridox.internal", "password": "StrongPass!2026#"}).json()["access_token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    c = client.post("/api/v1/clients", headers=hdr, json={"client_code": "ZB2", "company_name": "Zoho Sync Corp"}).json()
+    s = client.post("/api/v1/systems", headers=hdr, json={"client_id": c["id"], "name": "Zoho Bigin", "system_type": "crm"}).json()
+    conn = client.post(
+        "/api/v1/connectors",
+        headers=hdr,
+        json={
+            "system_id": s["id"],
+            "connector_type": "zoho_bigin",
+            "name": "Zoho Bigin",
+            "config": {"region": "in", "base_url": "https://www.zohoapis.in"},
+            "secret_payload": json.dumps({"client_id": "cid", "client_secret": "csec", "refresh_token": "1000.ref.1"}),
+        },
+    )
+    assert conn.status_code == 201
+
+    sync_res = client.post(f"/api/v1/systems/{s['id']}/sync", headers=hdr)
+    assert sync_res.status_code == 200
+    body = sync_res.json()
+    assert body["synced"] == 1
+    assert any("Deals" in w and "timed out" in w for w in body["warnings"])
+    assert not any("Accounts" in w for w in body["warnings"])
+    assert attempts["/bigin/v2/Contacts"] == 2  # 1 timeout + 1 retry success
+
+    force_all_timeout["enabled"] = True
+    fail_res = client.post(f"/api/v1/systems/{s['id']}/sync", headers=hdr)
+    assert fail_res.status_code == 504
+    assert "timed out" in fail_res.json()["detail"].lower()

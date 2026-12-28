@@ -426,5 +426,10 @@ def sync_system_logs(
         return sync_single_system(db, system, connector)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"Connector request timed out while reaching upstream API ({exc}). Please retry.",
+        )
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Connector HTTP error: {exc}")

@@ -7,8 +7,9 @@ import { AlertBanner } from "@/components/AlertBanner";
 import { Drawer } from "@/components/Drawer";
 import { StandardTabs } from "@/components/StandardTabs";
 import { StatusBadge } from "@/components/StatusBadge";
+import { useAuth } from "@/contexts/AuthContext";
 import { useClientWorkspace } from "@/contexts/ClientContext";
-import { apiFetch, fetchCurrentUser, updateAlertStatus, type UserProfile } from "@/services/api";
+import { apiFetch, updateAlertStatus } from "@/services/api";
 
 interface AlertItem {
   id: string;
@@ -101,7 +102,7 @@ export default function FindingsAndAlertsPage() {
       window.dispatchEvent(new Event("veridox-location-changed"));
     }
   }
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const { user } = useAuth();
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [findings, setFindings] = useState<FindingItem[]>([]);
   const [investigations, setInvestigations] = useState<InvestigationItem[]>([]);
@@ -129,14 +130,12 @@ export default function FindingsAndAlertsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [me, al, fn, invs, syss] = await Promise.all([
-        fetchCurrentUser().catch(() => null),
+      const [al, fn, invs, syss] = await Promise.all([
         apiFetch<AlertItem[]>("/alerts").catch(() => [] as AlertItem[]),
         apiFetch<FindingItem[]>("/findings").catch(() => [] as FindingItem[]),
         apiFetch<InvestigationItem[]>("/investigations").catch(() => [] as InvestigationItem[]),
         apiFetch<SystemOption[]>("/systems").catch(() => [] as SystemOption[]),
       ]);
-      setUser(me);
       const scopedSystems = isAllClients ? syss : syss.filter((s) => (s as SystemOption & { client_id?: string }).client_id === activeClientId);
       const allowedSysIds = new Set(scopedSystems.map((s) => s.id));
       setAlerts(isAllClients ? al : al.filter((a) => a.client_id === activeClientId));
@@ -273,7 +272,7 @@ export default function FindingsAndAlertsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="vx-page-stack">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="vx-page-title">Alerts &amp; Audit Findings</h1>
@@ -342,7 +341,7 @@ export default function FindingsAndAlertsPage() {
       </div>
 
       {loading ? (
-        <div className="vx-card flex items-center gap-2.5 p-6 text-sm text-slate-600 dark:text-slate-300">
+        <div className="vx-card vx-card-pad flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-300">
           <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
           <span>Loading alerts and findings...</span>
         </div>

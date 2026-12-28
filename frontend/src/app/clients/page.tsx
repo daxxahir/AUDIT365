@@ -114,7 +114,7 @@ export default function ClientsPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="vx-page-stack">
       <PageHeader
         title="Clients"
         subtitle="Manage client organizations, contacts, authorizations, and connected systems."

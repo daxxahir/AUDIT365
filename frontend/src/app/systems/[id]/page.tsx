@@ -67,6 +67,9 @@ interface InventorySummary {
   job_id?: string;
   discovered_at?: string;
   limitations: string[];
+  forms_count?: number;
+  fields_count?: number;
+  files_count?: number;
   forms: Array<Record<string, unknown>>;
   fields: Array<Record<string, unknown>>;
   files: Array<Record<string, unknown>>;
@@ -113,11 +116,13 @@ export default function SystemAuditWorkbenchPage() {
   const [system, setSystem] = useState<SystemDetail | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotItem[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [totalEventCount, setTotalEventCount] = useState<number>(0);
   const [integrity, setIntegrity] = useState<IntegrityResult | null>(null);
   const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
   const [logQuickFilter, setLogQuickFilter] = useState<EventQuickFilter>("all");
   const [relatedEventIdsFilter, setRelatedEventIdsFilter] = useState<string[] | null>(null);
   const [inventory, setInventory] = useState<InventorySummary>({ limitations: [], forms: [], fields: [], files: [] });
+  const [loadingTabInventory, setLoadingTabInventory] = useState(false);
   const [activeTab, setActiveTab] = useState<"logs" | "forms" | "fields" | "files">("logs");
   const [invSearch, setInvSearch] = useState("");
   const [invPage, setInvPage] = useState(0);
@@ -163,32 +168,109 @@ export default function SystemAuditWorkbenchPage() {
   // Advanced snapshot compare
   const [fromSnap, setFromSnap] = useState("");
   const [toSnap, setToSnap] = useState("");
+  const abortRef = React.useRef<AbortController | null>(null);
+  const eventsRef = React.useRef<EventItem[]>([]);
+  eventsRef.current = events;
 
   const load = useCallback(async (silent = false) => {
     if (!silent) {
       setError(null);
+      abortRef.current?.abort();
+      abortRef.current = new AbortController();
     }
+    const signal = abortRef.current?.signal;
     try {
-      const [sys, snaps, evs, inv, anoms] = await Promise.all([
-        apiFetch<SystemDetail>(`/systems/${systemId}`),
-        apiFetch<SnapshotItem[]>(`/snapshots/${systemId}`),
-        apiFetch<EventItem[]>(`/events?system_id=${systemId}`),
-        apiFetch<InventorySummary>(`/systems/${systemId}/inventory-summary`),
-        apiFetch<AnomalyItem[]>(`/anomalies?system_id=${systemId}`).catch(() => [] as AnomalyItem[]),
+      if (silent && eventsRef.current.length > 0) {
+        const maxSeq = Math.max(...eventsRef.current.map((e) => e.sequence_no || 0));
+        const [sumData, freshEvs, anoms] = await Promise.all([
+          apiFetch<{ total_ingested: number }>(`/events/dashboard-summary?system_id=${systemId}&hours=0`, { signal }),
+          maxSeq > 0
+            ? apiFetch<EventItem[]>(`/events?system_id=${systemId}&after_sequence=${maxSeq}`, { signal })
+            : Promise.resolve([] as EventItem[]),
+          apiFetch<AnomalyItem[]>(`/anomalies?system_id=${systemId}`, { signal }).catch(() => [] as AnomalyItem[]),
+        ]);
+        setTotalEventCount(sumData.total_ingested);
+        if (freshEvs.length > 0) {
+          setEvents((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const added = freshEvs.filter((e) => !seen.has(e.id));
+            return added.length > 0 ? [...added, ...prev] : prev;
+          });
+        }
+        setAnomalies(anoms);
+        return;
+      }
+
+      const [sys, snaps, sumData, initialEvs, invCounts, anoms] = await Promise.all([
+        apiFetch<SystemDetail>(`/systems/${systemId}`, { signal }),
+        apiFetch<SnapshotItem[]>(`/snapshots/${systemId}`, { signal }),
+        apiFetch<{ total_ingested: number }>(`/events/dashboard-summary?system_id=${systemId}&hours=0`, { signal }),
+        apiFetch<EventItem[]>(`/events?system_id=${systemId}&limit=200`, { signal }),
+        apiFetch<InventorySummary>(`/systems/${systemId}/inventory-summary?counts_only=true`, { signal }),
+        apiFetch<AnomalyItem[]>(`/anomalies?system_id=${systemId}`, { signal }).catch(() => [] as AnomalyItem[]),
       ]);
       setSystem(sys);
       setSnapshots(snaps);
-      setEvents(evs);
-      setInventory(inv);
+      setTotalEventCount(sumData.total_ingested);
+      setEvents(initialEvs);
+      setInventory((prev) => ({
+        ...invCounts,
+        forms: prev.job_id === invCounts.job_id && prev.forms.length ? prev.forms : invCounts.forms,
+        fields: prev.job_id === invCounts.job_id && prev.fields.length ? prev.fields : invCounts.fields,
+        files: prev.job_id === invCounts.job_id && prev.files.length ? prev.files : invCounts.files,
+      }));
       setAnomalies(anoms);
-      if (snaps.length >= 2 && !fromSnap && !toSnap) {
-        setToSnap(snaps[0].id);
-        setFromSnap(snaps[1].id);
+      if (snaps.length >= 2) {
+        setToSnap((prev) => prev || snaps[0].id);
+        setFromSnap((prev) => prev || snaps[1].id);
+      }
+
+      if (sumData.total_ingested > initialEvs.length && initialEvs.length >= 200) {
+        void apiFetch<EventItem[]>(`/events?system_id=${systemId}&offset=${initialEvs.length}`, { signal })
+          .then((rest) => {
+            if (!rest.length) return;
+            setEvents((prev) => {
+              const seen = new Set(prev.map((p) => p.id));
+              const extra = rest.filter((e) => !seen.has(e.id));
+              return extra.length > 0 ? [...prev, ...extra] : prev;
+            });
+          })
+          .catch(() => undefined);
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "Could not load system audit page");
     }
-  }, [systemId, fromSnap, toSnap]);
+  }, [systemId]);
+
+  const loadTabInventory = useCallback(
+    async (tab: "forms" | "fields" | "files") => {
+      const objectType = tab === "forms" ? "form" : tab === "fields" ? "field" : "file";
+      const existing = tab === "forms" ? inventory.forms : tab === "fields" ? inventory.fields : inventory.files;
+      const expectedCount =
+        tab === "forms"
+          ? inventory.forms_count ?? 0
+          : tab === "fields"
+            ? inventory.fields_count ?? 0
+            : inventory.files_count ?? 0;
+      if (existing.length > 0 || expectedCount === 0) return;
+      setLoadingTabInventory(true);
+      try {
+        const res = await apiFetch<InventorySummary>(
+          `/systems/${systemId}/inventory-summary?object_type=${objectType}`,
+        );
+        setInventory((prev) => ({
+          ...prev,
+          [tab]: res[tab],
+        }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : `Failed to load ${tab}`);
+      } finally {
+        setLoadingTabInventory(false);
+      }
+    },
+    [systemId, inventory.forms, inventory.fields, inventory.files, inventory.forms_count, inventory.fields_count, inventory.files_count],
+  );
 
   const isClientMismatch = Boolean(
     !workspaceLoading && !isAllClients && system?.client_id && system.client_id !== activeClientId,
@@ -204,9 +286,13 @@ export default function SystemAuditWorkbenchPage() {
     if (isClientMismatch) return;
     void load(false);
     const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void load(true);
     }, 15000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      abortRef.current?.abort();
+    };
   }, [load, isClientMismatch]);
 
   async function syncLiveLogs() {
@@ -326,7 +412,7 @@ export default function SystemAuditWorkbenchPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="vx-page-stack">
       <div>
         <Link href="/systems" className="text-xs font-medium text-[#102B3F] hover:underline">
           &larr; Back to Connected Systems
@@ -341,7 +427,7 @@ export default function SystemAuditWorkbenchPage() {
               type="button"
               disabled={syncing}
               onClick={() => void syncLiveLogs()}
-              className="vx-btn-primary text-xs"
+              className="vx-btn-primary h-8 text-xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
               <span>{syncing ? "Syncing..." : "Sync Live Logs"}</span>
@@ -469,39 +555,44 @@ export default function SystemAuditWorkbenchPage() {
           type="button"
           aria-pressed={activeTab === "logs"}
           onClick={() => { setActiveTab("logs"); setInvPage(0); }}
-          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "logs" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "logs" ? "ring-2 ring-[#102B3F] dark:ring-[#0F766E] border-[#102B3F] dark:border-[#0F766E]" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
         >
           <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Audit Logs</div>
-          <div className="text-2xl font-bold tabular-nums mt-1">{events.length}</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{Math.max(totalEventCount, events.length).toLocaleString()}</div>
         </button>
         <button
           type="button"
           aria-pressed={activeTab === "forms"}
-          onClick={() => { setActiveTab("forms"); setInvPage(0); }}
-          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "forms" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+          onClick={() => { setActiveTab("forms"); setInvPage(0); void loadTabInventory("forms"); }}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "forms" ? "ring-2 ring-[#102B3F] dark:ring-[#0F766E] border-[#102B3F] dark:border-[#0F766E]" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
         >
           <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Forms</div>
-          <div className="text-2xl font-bold tabular-nums mt-1">{inventory.forms.length}</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{(inventory.forms_count ?? inventory.forms.length).toLocaleString()}</div>
         </button>
         <button
           type="button"
           aria-pressed={activeTab === "fields"}
-          onClick={() => { setActiveTab("fields"); setInvPage(0); }}
-          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "fields" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+          onClick={() => { setActiveTab("fields"); setInvPage(0); void loadTabInventory("fields"); }}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "fields" ? "ring-2 ring-[#102B3F] dark:ring-[#0F766E] border-[#102B3F] dark:border-[#0F766E]" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
         >
           <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Fields</div>
-          <div className="text-2xl font-bold tabular-nums mt-1">{inventory.fields.length}</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{(inventory.fields_count ?? inventory.fields.length).toLocaleString()}</div>
         </button>
         <button
           type="button"
           aria-pressed={activeTab === "files"}
-          onClick={() => { setActiveTab("files"); setInvPage(0); }}
-          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "files" ? "ring-2 ring-indigo-600 border-indigo-600" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
+          onClick={() => { setActiveTab("files"); setInvPage(0); void loadTabInventory("files"); }}
+          className={`vx-card text-left p-4 transition-all cursor-pointer ${activeTab === "files" ? "ring-2 ring-[#102B3F] dark:ring-[#0F766E] border-[#102B3F] dark:border-[#0F766E]" : "hover:border-slate-300 dark:hover:border-slate-700"}`}
         >
           <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">Files</div>
-          <div className="text-2xl font-bold tabular-nums mt-1">{inventory.files.length}</div>
+          <div className="text-2xl font-bold tabular-nums mt-1">{(inventory.files_count ?? inventory.files.length).toLocaleString()}</div>
         </button>
       </div>
+      {loadingTabInventory && activeTab !== "logs" && (
+        <div className="vx-card p-6 text-center text-xs text-slate-500">
+          Loading {activeTab} inventory...
+        </div>
+      )}
 
       {activeTab !== "logs" && (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -670,7 +761,7 @@ export default function SystemAuditWorkbenchPage() {
           </div>
         </div>
         {sortedEvents.length === 0 ? (
-          <div className="p-6 text-sm text-slate-500">
+          <div className="vx-card-pad text-sm text-slate-500">
             {events.length === 0
               ? "No audit logs recorded for this system yet. Use the form above to record your first log."
               : "No audit logs match the current suspicious activity filter."}

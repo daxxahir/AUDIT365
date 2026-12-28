@@ -16,4 +16,6 @@ logs/
 .venv/
 backend/.venv/
 *.log
+celerybeat-schedule.*
+VERIDOX_AUDIT.md
 solanki/

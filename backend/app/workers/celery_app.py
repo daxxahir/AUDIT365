@@ -24,6 +24,12 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     task_default_queue=DEFAULT_QUEUE,
+    task_routes={
+        "veridox.integrity.*": {"queue": "event_processing"},
+        "veridox.maintenance.*": {"queue": "event_processing"},
+        "veridox.reports.*": {"queue": "event_processing"},
+        "veridox.sync.*": {"queue": "event_processing"},
+    },
     beat_schedule=CELERY_BEAT_SCHEDULE,
 )
 

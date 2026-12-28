@@ -50,16 +50,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const syncUser = useCallback(async (): Promise<UserProfile | null> => {
     const requestId = ++reqIdRef.current;
-    const { access } = getStoredTokens();
-
-    if (!access) {
-      if (mountedRef.current && requestId === reqIdRef.current) {
-        setUser(null);
-        setAuthChecked(true);
-        setAuthLoading(false);
-      }
-      return null;
-    }
 
     try {
       const profile = await fetchCurrentUser();

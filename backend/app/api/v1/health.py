@@ -4,11 +4,12 @@ from datetime import datetime, timezone
 
 import redis
 from fastapi import APIRouter, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.config.settings import get_settings
 from app.core.redis_client import get_redis_client
 from app.database.session import check_database_health
+from app.middleware.request_id import metrics_collector
 
 router = APIRouter(tags=["health"])
 
@@ -52,11 +53,13 @@ def health() -> JSONResponse:
 
 
 @router.get("/health/live")
+@router.get("/healthz")
 def health_live() -> dict[str, str]:
     return {"status": "alive"}
 
 
 @router.get("/health/ready")
+@router.get("/readyz")
 def health_ready() -> JSONResponse:
     code, payload = _health_payload()
     return JSONResponse(status_code=code, content=payload)
@@ -66,3 +69,11 @@ def health_ready() -> JSONResponse:
 def api_v1_health() -> JSONResponse:
     code, payload = _health_payload()
     return JSONResponse(status_code=code, content=payload)
+
+
+@router.get("/metrics", response_class=PlainTextResponse)
+def prometheus_metrics() -> PlainTextResponse:
+    return PlainTextResponse(
+        content=metrics_collector.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
