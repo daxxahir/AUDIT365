@@ -337,7 +337,6 @@ export default function DashboardPage() {
         setEvents(sumData.recent_events || []);
         setAlerts(alertRows);
         setFindings(findingRows);
-        setSelectedClientId((prev) => (!isAllClients ? activeClientId : prev));
         setLastUpdated(new Date());
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
@@ -352,6 +351,10 @@ export default function DashboardPage() {
     },
     [user, activeClientId, isAllClients, selectedClientId, timeRange],
   );
+
+  useEffect(() => {
+    setSelectedClientId(isAllClients ? null : activeClientId);
+  }, [activeClientId, isAllClients, workspaceVersion]);
 
   useEffect(() => {
     void loadDashboard(false);
